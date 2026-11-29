@@ -1104,18 +1104,19 @@ def main():
 
 # ================================================================ Signed survey forms -> printer
 def find_forms(plan_rows):
-    """טפסי סיור חתומים (PDF) של כספות שמותקנות/מוחלפות מתחילת השבוע הזה ועד סוף השבוע הבא, שעוד לא נשלחו להדפסה."""
+    """טפסי סיור חתומים (PDF) של כספות שמותקנות/מוחלפות השבוע (ראשון עד שבת).
+    מחזיר (טפסים חדשים שעוד לא נשלחו להדפסה, משימות השבוע שאין להן טופס בכלל)."""
     import win32com.client
     today = dt.date.today()
     start = today - dt.timedelta(days=(today.weekday() + 1) % 7)            # יום ראשון של השבוע הזה
-    end = start + dt.timedelta(days=13)                                       # שבת של השבוע הבא
+    end = start + dt.timedelta(days=6)                                        # שבת של השבוע הזה
     devs = {}
     for p in parse_plan(plan_rows):
         dn = re.sub(r"\D", "", str(p.get("device") or ""))
         if len(dn) >= 4 and start.isoformat() <= p["date"] <= end.isoformat():
             devs.setdefault(dn, p)
     if not devs:
-        return []
+        return [], []
     done = printed_forms()
     ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
     since = dt.datetime.now() - dt.timedelta(days=FORMS_DAYS_BACK)
@@ -1150,7 +1151,8 @@ def find_forms(plan_rows):
             if item.EntryID in done:
                 continue
             found.append({"item": item, "pdf": pdfs[0], "device": hit, "plan": devs[hit], "received": received})
-    return sorted(found, key=lambda f: f["plan"]["date"])
+    missing = sorted((p for d, p in devs.items() if d not in seen_dev), key=lambda p: p["date"])
+    return sorted(found, key=lambda f: f["plan"]["date"]), missing
 
 
 def printed_forms():
@@ -1183,22 +1185,21 @@ def send_forms_to_printer(forms):
 
 
 def handle_forms(plan_rows, auto):
-    forms = find_forms(plan_rows)
-    if not forms:
-        log("✓ No new signed survey forms to print")
-        return
-    log(f"🖨 {len(forms)} new signed survey forms for this/next week's installations:")
-    for f in forms:
-        p = f["plan"]
-        log(f"   - {p['date'][8:]}/{p['date'][5:7]} {p['site']} | {p['task']} | safe {f['device']} (form from {f['received']:%d/%m})")
-    if auto:
-        notify(f"לוז התקנות: {len(forms)} טפסי סיור חתומים להדפסה", "הפעל את run.bat כדי לשלוח אותם למדפסת")
-        return
-    ans = input(f"Send these {len(forms)} PDF forms to the printer ({PRINTER_EMAIL})? (y/n): ").strip()
-    if ans in ("כ", "כן", "y", "yes", "Y"):
+    """נשלח אוטומטית למדפסת (איגור ביקש, 29/11/2026). משימות השבוע בלי טופס חתום: הודעה."""
+    forms, missing = find_forms(plan_rows)
+    if forms:
+        log(f"🖨 {len(forms)} new signed survey forms for this week's installations, sending to {PRINTER_EMAIL}:")
         send_forms_to_printer(forms)
+        notify(f"לוז התקנות: {len(forms)} טפסי סיור נשלחו להדפסה",
+               ", ".join(f"{f['plan']['site']} ({f['device']})" for f in forms[:4]))
     else:
-        log("Not sent. You will be asked again next time.")
+        log("✓ No new signed survey forms to print")
+    if missing:
+        log(f"! {len(missing)} installations this week have no signed survey form yet:")
+        for p in missing:
+            log(f"   - {p['date'][8:]}/{p['date'][5:7]} {p['site']} | {p['task']} | safe {p['device'] or '—'}")
+        notify(f"לוז התקנות: {len(missing)} התקנות השבוע בלי טופס סיור חתום",
+               ", ".join(f"{p['site']} ({day_label(p['date'])})" for p in missing[:4]) + ("…" if len(missing) > 4 else ""))
 
 
 if __name__ == "__main__":
