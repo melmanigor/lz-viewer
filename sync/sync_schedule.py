@@ -1116,10 +1116,10 @@ def form_matches(subject, p):
     dn = re.sub(r"\D", "", str(p.get("device") or ""))
     if len(dn) >= 4 and dn in re.findall(r"\d{4,}", subject):
         return True
-    words = _tokens(p["site"])
+    words, subj = [w.lower() for w in _tokens(p["site"])], subject.lower()   # BE פארם = be פארם
     if len(words) < 2:
         return False
-    hit = sum(1 for w in words if w in subject)
+    hit = sum(1 for w in words if w in subj)
     return hit >= 2 and hit / len(words) >= 0.75
 
 
