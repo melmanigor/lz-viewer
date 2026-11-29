@@ -40,6 +40,10 @@ OUTPUT_DIR = Path.home() / "Documents" / "לוז התקנות"
 CLAUDE_MODEL = "claude-opus-5-5"
 # מייל פערים: נפתח ב-Outlook כטיוטה לאישור שלך. שום דבר לא נשלח בלי שתלחץ "שלח".
 GAPS_EMAIL_TO = "Ariel.Zakuta@brinksinc.com; Leonid.Rubinshtein@brinksinc.com"
+PRINTER_EMAIL = "fq27pb359@hpeprint.com"           # מדפסת HP ePrint: טפסי סיור חתומים נשלחים אליה להדפסה
+FORMS_SENDER = "forms@brinks.co.il"
+FORMS_SUBJECT = "טופס סיור חתום"
+FORMS_DAYS_BACK = 45                               # כמה ימים אחורה לחפש טפסי סיור
 GAPS_TASKS = ["התקנה", "החלפה"]        # סוגי משימות שנבדקים לפערים במייל
 # ------------------------------------------------------------------------
 
@@ -1015,6 +1019,11 @@ def main():
         last = {}
     if not args.force and last.get("fp") == fp and Path(last.get("out", "")).exists():
         log(f"= No change since the last run ({last.get('at')}). Opening the current schedule.")
+        if not local and plan_path:   # טפסי סיור חדשים יכולים להגיע גם כשהלוז לא השתנה
+            try:
+                handle_forms(plan_rows, args.auto)
+            except Exception as ex:
+                log(f"! Checking signed survey forms failed: {ex}")
         if not args.no_open:
             open_schedule(Path(last["out"]))
         return
@@ -1085,6 +1094,111 @@ def main():
                     open_gaps_draft(gaps)
                 else:
                     log("No email prepared.")
+
+    if not local and plan_path:   # טפסי סיור חתומים -> מדפסת (רק אחרי אישור)
+        try:
+            handle_forms(plan_rows, args.auto)
+        except Exception as ex:
+            log(f"! Checking signed survey forms failed: {ex}")
+
+
+# ================================================================ Signed survey forms -> printer
+def find_forms(plan_rows):
+    """טפסי סיור חתומים (PDF) של כספות שמותקנות/מוחלפות מתחילת השבוע הזה ועד סוף השבוע הבא, שעוד לא נשלחו להדפסה."""
+    import win32com.client
+    today = dt.date.today()
+    start = today - dt.timedelta(days=(today.weekday() + 1) % 7)            # יום ראשון של השבוע הזה
+    end = start + dt.timedelta(days=13)                                       # שבת של השבוע הבא
+    devs = {}
+    for p in parse_plan(plan_rows):
+        dn = re.sub(r"\D", "", str(p.get("device") or ""))
+        if len(dn) >= 4 and start.isoformat() <= p["date"] <= end.isoformat():
+            devs.setdefault(dn, p)
+    if not devs:
+        return []
+    done = printed_forms()
+    ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+    since = dt.datetime.now() - dt.timedelta(days=FORMS_DAYS_BACK)
+    found, seen_dev = [], set()
+    for folder in iter_folders(ns.GetDefaultFolder(6)):
+        try:
+            items = folder.Items
+            items.Sort("[ReceivedTime]", True)
+        except Exception:
+            continue
+        for item in items:
+            try:
+                if getattr(item, "Class", None) != 43:
+                    continue
+                rt = item.ReceivedTime
+                received = dt.datetime(rt.year, rt.month, rt.day, rt.hour, rt.minute)
+            except Exception:
+                continue
+            if received < since:
+                break
+            subject = item.Subject or ""
+            if FORMS_SUBJECT not in subject and FORMS_SENDER not in sender_text(item):
+                continue
+            hit = next((d for d in re.findall(r"\d{4,}", subject) if d in devs), None)
+            if not hit or hit in seen_dev:            # רק הטופס האחרון לכל כספת
+                continue
+            pdfs = [item.Attachments.Item(i + 1) for i in range(item.Attachments.Count)
+                    if (item.Attachments.Item(i + 1).FileName or "").lower().endswith(".pdf")]
+            if not pdfs:
+                continue
+            seen_dev.add(hit)
+            if item.EntryID in done:
+                continue
+            found.append({"item": item, "pdf": pdfs[0], "device": hit, "plan": devs[hit], "received": received})
+    return sorted(found, key=lambda f: f["plan"]["date"])
+
+
+def printed_forms():
+    try:
+        return json.loads((OUTPUT_DIR / "printed_forms.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def send_forms_to_printer(forms):
+    """שולח כל PDF במייל נפרד למדפסת (HP ePrint מגבילה גודל ומספר קבצים). רק אחרי אישור שלך."""
+    import win32com.client
+    import tempfile
+    app = win32com.client.Dispatch("Outlook.Application")
+    done = printed_forms()
+    tmp = Path(tempfile.mkdtemp())
+    for f in forms:
+        path = tmp / re.sub(r'[\\/:*?"<>|]', "_", f["pdf"].FileName)
+        f["pdf"].SaveAsFile(str(path))
+        mail = app.CreateItem(0)
+        mail.To = PRINTER_EMAIL
+        mail.Subject = f"הדפסה: {f['plan']['site']} {f['device']}"
+        mail.Body = " "
+        mail.Attachments.Add(str(path))
+        mail.Send()
+        done[f["item"].EntryID] = {"device": f["device"], "site": f["plan"]["site"], "at": f"{dt.datetime.now():%d/%m/%Y %H:%M}"}
+        log(f"  ✓ Sent to printer: {f['plan']['site']} | safe {f['device']}")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUTPUT_DIR / "printed_forms.json").write_text(json.dumps(done, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def handle_forms(plan_rows, auto):
+    forms = find_forms(plan_rows)
+    if not forms:
+        log("✓ No new signed survey forms to print")
+        return
+    log(f"🖨 {len(forms)} new signed survey forms for this/next week's installations:")
+    for f in forms:
+        p = f["plan"]
+        log(f"   - {p['date'][8:]}/{p['date'][5:7]} {p['site']} | {p['task']} | safe {f['device']} (form from {f['received']:%d/%m})")
+    if auto:
+        notify(f"לוז התקנות: {len(forms)} טפסי סיור חתומים להדפסה", "הפעל את run.bat כדי לשלוח אותם למדפסת")
+        return
+    ans = input(f"Send these {len(forms)} PDF forms to the printer ({PRINTER_EMAIL})? (y/n): ").strip()
+    if ans in ("כ", "כן", "y", "yes", "Y"):
+        send_forms_to_printer(forms)
+    else:
+        log("Not sent. You will be asked again next time.")
 
 
 if __name__ == "__main__":
