@@ -43,7 +43,7 @@ GAPS_EMAIL_TO = "Ariel.Zakuta@brinksinc.com; Leonid.Rubinshtein@brinksinc.com"
 PRINTER_EMAIL = "fq27pb359@hpeprint.com"           # מדפסת HP ePrint: טפסי סיור חתומים נשלחים אליה להדפסה
 FORMS_SENDER = "forms@brinks.co.il"
 FORMS_SUBJECT = "טופס סיור חתום"
-FORMS_DAYS_BACK = 45                               # כמה ימים אחורה לחפש טפסי סיור
+FORMS_DAYS_BACK = 240                              # טפסי סיור מגיעים לפעמים חודשים לפני ההתקנה
 GAPS_TASKS = ["התקנה", "החלפה"]        # סוגי משימות שנבדקים לפערים במייל
 # ------------------------------------------------------------------------
 
@@ -1103,6 +1103,51 @@ def main():
 
 
 # ================================================================ Signed survey forms -> printer
+FORMS_SKIP_FOLDERS = {3, 4, 5, 16, 23}   # פריטים שנמחקו, תיבת דואר יוצא, פריטים שנשלחו, טיוטות, דואר זבל
+
+
+def _tokens(t):
+    return [w for w in re.split(r"[\s\-–_(),.'\"״׳/]+", str(t or "")) if len(w) >= 2 and not w.isdigit()]
+
+
+def form_matches(subject, p):
+    """טופס שייך למשימה אם מספר הכספת מופיע בנושא, או אם כמעט כל המילים בשם האתר מופיעות בנושא
+    (בטופס של "מערכת כינון לקוח - סיכום סיור" אין מספר כספת, רק שם האתר)."""
+    dn = re.sub(r"\D", "", str(p.get("device") or ""))
+    if len(dn) >= 4 and dn in re.findall(r"\d{4,}", subject):
+        return True
+    words = _tokens(p["site"])
+    if len(words) < 2:
+        return False
+    hit = sum(1 for w in words if w in subject)
+    return hit >= 2 and hit / len(words) >= 0.75
+
+
+def forms_store_folders(ns):
+    """כל התיקיות בתיבת הדואר (Inbox, Archive, תתי-תיקיות...), חוץ מנשלחו/טיוטות/נמחקו/זבל."""
+    skip = set()
+    for n in FORMS_SKIP_FOLDERS:
+        try:
+            skip.add(ns.GetDefaultFolder(n).EntryID)
+        except Exception:
+            pass
+    root = ns.GetDefaultFolder(6).Parent
+    def walk(folder):
+        try:
+            if folder.EntryID in skip:
+                return
+        except Exception:
+            return
+        yield folder
+        try:
+            for sub in folder.Folders:
+                yield from walk(sub)
+        except Exception:
+            return
+    for sub in root.Folders:
+        yield from walk(sub)
+
+
 def find_forms(plan_rows):
     """טפסי סיור חתומים (PDF) של כספות שמותקנות/מוחלפות השבוע (ראשון עד שבת).
     מחזיר (טפסים חדשים שעוד לא נשלחו להדפסה, משימות השבוע שאין להן טופס בכלל)."""
@@ -1110,21 +1155,16 @@ def find_forms(plan_rows):
     today = dt.date.today()
     start = today - dt.timedelta(days=(today.weekday() + 1) % 7)            # יום ראשון של השבוע הזה
     end = start + dt.timedelta(days=6)                                        # שבת של השבוע הזה
-    devs = {}
-    for p in parse_plan(plan_rows):
-        dn = re.sub(r"\D", "", str(p.get("device") or ""))
-        if len(dn) >= 4 and start.isoformat() <= p["date"] <= end.isoformat():
-            devs.setdefault(dn, p)
-    if not devs:
+    tasks = [p for p in parse_plan(plan_rows) if start.isoformat() <= p["date"] <= end.isoformat()]
+    if not tasks:
         return [], []
     done = printed_forms()
     ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
     since = dt.datetime.now() - dt.timedelta(days=FORMS_DAYS_BACK)
-    found, seen_dev = [], set()
-    for folder in iter_folders(ns.GetDefaultFolder(6)):
-        try:
-            items = folder.Items
-            items.Sort("[ReceivedTime]", True)
+    cands = []
+    for folder in forms_store_folders(ns):
+        try:   # סינון לפי נושא בצד של Outlook (מהיר, ולא תלוי בפורמט תאריך)
+            items = folder.Items.Restrict("@SQL=\"urn:schemas:httpmail:subject\" LIKE '%סיור%'")
         except Exception:
             continue
         for item in items:
@@ -1133,26 +1173,31 @@ def find_forms(plan_rows):
                     continue
                 rt = item.ReceivedTime
                 received = dt.datetime(rt.year, rt.month, rt.day, rt.hour, rt.minute)
+                if received >= since:
+                    cands.append((received, item))
             except Exception:
                 continue
-            if received < since:
-                break
-            subject = item.Subject or ""
-            if FORMS_SUBJECT not in subject and FORMS_SENDER not in sender_text(item):
-                continue
-            hit = next((d for d in re.findall(r"\d{4,}", subject) if d in devs), None)
-            if not hit or hit in seen_dev:            # רק הטופס האחרון לכל כספת
-                continue
+    cands.sort(key=lambda c: c[0], reverse=True)   # מהחדש לישן: לכל משימה הטופס האחרון
+    found, covered = [], set()
+    for received, item in cands:
+        subject = item.Subject or ""
+        rows = [k for k, p in enumerate(tasks) if k not in covered and form_matches(subject, p)]
+        if not rows:
+            continue
+        try:
             pdfs = [item.Attachments.Item(i + 1) for i in range(item.Attachments.Count)
                     if (item.Attachments.Item(i + 1).FileName or "").lower().endswith(".pdf")]
-            if not pdfs:
-                continue
-            seen_dev.add(hit)
-            if item.EntryID in done:
-                continue
-            found.append({"item": item, "pdf": pdfs[0], "device": hit, "plan": devs[hit], "received": received})
-    missing = sorted((p for d, p in devs.items() if d not in seen_dev), key=lambda p: p["date"])
-    return sorted(found, key=lambda f: f["plan"]["date"]), missing
+        except Exception:
+            pdfs = []
+        if not pdfs:
+            continue
+        covered.update(rows)
+        if item.EntryID in done:
+            continue
+        p = tasks[rows[0]]
+        found.append({"item": item, "pdf": pdfs[0], "device": p.get("device") or "—", "plan": p, "received": received})
+    missing = [p for k, p in enumerate(tasks) if k not in covered]
+    return sorted(found, key=lambda f: f["plan"]["date"]), sorted(missing, key=lambda p: p["date"])
 
 
 def printed_forms():
