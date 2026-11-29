@@ -75,6 +75,18 @@ def log(msg):
         pass
 
 
+def show_box(title, body):
+    """חלון הודעה רגיל של Windows (עם OK), שמראה רשימה ארוכה במלואה."""
+    if os.name != "nt":
+        log(f"[box] {title}\n{body}")
+        return
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, body, title, 0x40 | 0x40000 | 0x00100000 | 0x00080000)   # מידע, למעלה, RTL
+    except Exception:
+        log(f"[box] {title}\n{body}")
+
+
 def notify(title, body):
     """התראה בפינת המסך של Windows. אם לא אפשרי, חלון הודעה רגיל.
     אותה התראה בדיוק (אותה כותרת ואותו תוכן) מוצגת פעם אחת בלבד. רק פער חדש או משימת אילת חדשה יקפיצו שוב."""
@@ -1243,8 +1255,12 @@ def handle_forms(plan_rows, auto):
         log(f"! {len(missing)} installations this week have no signed survey form yet:")
         for p in missing:
             log(f"   - {p['date'][8:]}/{p['date'][5:7]} {p['site']} | {p['task']} | safe {p['device'] or '—'}")
-        notify(f"לוז התקנות: {len(missing)} התקנות השבוע בלי טופס סיור חתום",
-               ", ".join(f"{p['site']} ({day_label(p['date'])})" for p in missing[:4]) + ("…" if len(missing) > 4 else ""))
+        title = f"לוז התקנות: {len(missing)} התקנות השבוע בלי טופס סיור חתום"
+        if auto:   # ברקע: התראה בפינה, פעם אחת עד שהרשימה משתנה
+            notify(title, ", ".join(f"{p['site']} ({day_label(p['date'])})" for p in missing[:4]) + ("…" if len(missing) > 4 else ""))
+        else:      # ב-run.bat: תמיד חלון עם כל הרשימה
+            show_box(title, (f"נשלחו עכשיו להדפסה: {len(forms)}\n\n" if forms else "") + "לא נמצא טופס חתום ל:\n" +
+                     "\n".join(f"• {day_label(p['date'])}: {p['site']} | {p['task']} | כספת {p['device'] or '—'}" for p in missing))
 
 
 if __name__ == "__main__":
