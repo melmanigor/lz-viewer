@@ -187,6 +187,7 @@ def pick_brinks(cands, workdir):
             log(f"✓ Serials email: {b['subject']} (from {received:%d/%m %H:%M}), with table")
             # מיילים ישנים יותר בשרשור: רק כדי להשלים סריאל שחסר בחדש (לא מוסיפים מהם שורות)
             b["older_html"] = [c[2].HTMLBody or "" for c in cands[idx + 1:idx + 6]]
+            b["newer_html"] = [c[2].HTMLBody or "" for c in cands[:idx]]   # תשובות חדשות יותר בלי טבלה (רק טקסט)
             return b
         if b["images"] and not with_image:
             with_image = b
@@ -414,6 +415,46 @@ def fill_serials(rows, older_htmls):
             r["serial"] = old[key(r)]; n += 1
     if n:
         log(f"  Filled {n} serials from Eli's earlier emails")
+
+
+def reply_top_text(body):
+    """הטקסט שאלי כתב בראש התשובה, לפני ההודעה המצוטטת (From: / מאת:)."""
+    t = re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", body or "")
+    t = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li|h\d)>", "\n", t)
+    t = html.unescape(re.sub(r"<[^>]+>", " ", t))
+    t = re.split(r"\n\s*(?:From|מאת|-----Original Message)\s*:?", t, maxsplit=1)[0]
+    return re.sub(r"[ \t\u00a0]+", " ", t)
+
+
+SERIAL_RE = re.compile(r"\b[A-Z]{2,}[A-Z0-9-]*\d{5,}[A-Z0-9-]*\b|(?<=סריאל)[^\d\n]{0,15}(\d{4,6})\b")
+
+
+def apply_text_updates(rows, htmls, n_override=1):
+    """אלי כותב לפעמים בגוף התשובה בלי טבלה חדשה, למשל "שונה סריאלי ל כלבו גומי אלעד ל CDSILS26091706".
+    סריאל כזה גובר על הטבלה. המייל החדש ביותר קובע."""
+    done = set()
+    for n, body in enumerate(htmls):   # מהחדש לישן. טקסט ממייל ישן יותר רק משלים סריאל חסר, לא דורס
+        text = reply_top_text(body)
+        prev = 0
+        for m in SERIAL_RE.finditer(text):
+            serial = m.group(1) or m.group(0)
+            seg = text[prev:m.start()] + " " + text[m.end():m.end() + 40]
+            prev = m.end()
+            hits = [r for r in rows if form_matches(seg, r)]
+            sites = {re.sub(r"\s+", " ", r["site"]).strip() for r in hits}
+            if not hits or len(sites) > 1:
+                continue
+            if len(hits) > 1:   # כמה מכשירים באותו אתר: רק אם מספר המכשיר כתוב, או שהסריאל כבר שייך לאחד מהם
+                hits = [r for r in hits if re.sub(r"\D", "", r.get("device") or "") in re.findall(r"\d{4,}", seg)] or \
+                       [r for r in hits if not (r.get("serial") or "").strip()][:1]
+            for r in hits[:1]:
+                k = (r["date"], r.get("device"), r["site"])
+                if k in done or (n >= n_override and (r.get("serial") or "").strip()):
+                    continue
+                done.add(k)
+                if (r.get("serial") or "").strip() != serial:
+                    log(f"  Serial updated from Eli's text: {r['site']} -> {serial} (was {r.get('serial') or '—'})")
+                    r["serial"] = serial
 
 
 def keep_tasks(email_rows):
@@ -987,6 +1028,8 @@ def main():
         if email_rows:
             log(f"✓ Read {len(email_rows)} rows from the email table")
             fill_serials(email_rows, brinks.get("older_html") or [])
+            newer = brinks.get("newer_html") or []
+            apply_text_updates(email_rows, newer + [brinks["html"]] + (brinks.get("older_html") or []), len(newer) + 1)
         elif brinks["images"]:
             email_rows = rows_from_images(brinks["images"])
             if email_rows:
