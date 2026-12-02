@@ -1217,12 +1217,12 @@ def form_key(p):
 
 
 def find_forms(plan_rows):
-    """טפסי סיור חתומים (PDF) של כספות שמותקנות/מוחלפות השבוע (ראשון עד שבת).
+    """טפסי סיור חתומים (PDF) של כספות שמותקנות/מוחלפות השבוע והשבוע הבא.
     מחזיר (טפסים חדשים שעוד לא נשלחו להדפסה, משימות השבוע שאין להן טופס בכלל)."""
     import win32com.client
     today = dt.date.today()
     start = today - dt.timedelta(days=(today.weekday() + 1) % 7)            # יום ראשון של השבוע הזה
-    end = start + dt.timedelta(days=6)                                        # שבת של השבוע הזה
+    end = start + dt.timedelta(days=13)                                       # שבת של השבוע הבא (איגור, 2/12: גם השבוע הבא)
     tasks = [p for p in parse_plan(plan_rows) if start.isoformat() <= p["date"] <= end.isoformat()]
     if not tasks:
         return [], [], {}
@@ -1262,14 +1262,14 @@ def find_forms(plan_rows):
         covered.update(rows)
         for k in rows:
             st = {"st": "sent", "at": done[item.EntryID].get("at", "")} if item.EntryID in done else {"st": "new"}
-            status[form_key(tasks[k])] = {**st, "form": f"{received:%d/%m/%Y}"}
+            status[form_key(tasks[k])] = {**st, "form": f"{received:%d/%m/%Y}", "week": week_of(tasks[k]["date"])}
         if item.EntryID in done:
             continue
         p = tasks[rows[0]]
         found.append({"item": item, "pdf": pdfs[0], "device": p.get("device") or "—", "plan": p, "received": received})
     missing = [p for k, p in enumerate(tasks) if k not in covered]
     for p in missing:
-        status[form_key(p)] = {"st": "missing"}
+        status[form_key(p)] = {"st": "missing", "week": week_of(p["date"])}
     return sorted(found, key=lambda f: f["plan"]["date"]), sorted(missing, key=lambda p: p["date"]), status
 
 
@@ -1280,18 +1280,18 @@ def publish_forms_status(status):
     except Exception:
         return
     import urllib.request
-    today = dt.date.today()
-    week = (today - dt.timedelta(days=(today.weekday() + 1) % 7)).isoformat()
-    body = {"p_token": cfg["admin_token"], "p_key": f"forms:{week}",
-            "p_value": {"items": status, "updated": f"{dt.datetime.now():%d/%m/%Y %H:%M}"}}
-    try:
-        req = urllib.request.Request(cfg["supabase_url"].rstrip("/") + "/rest/v1/rpc/lz_flag_set",
-                                     data=json.dumps(body, ensure_ascii=False).encode(),
-                                     headers={"apikey": cfg["key"], "Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=20).read()
-        log("✓ Survey forms status published to the site")
-    except Exception as ex:
-        log(f"  (Publishing survey forms status failed: {ex})")
+    for week in sorted({v.get("week") for v in status.values() if v.get("week")}):
+        items = {k: {kk: vv for kk, vv in v.items() if kk != "week"} for k, v in status.items() if v.get("week") == week}
+        body = {"p_token": cfg["admin_token"], "p_key": f"forms:{week}",
+                "p_value": {"items": items, "updated": f"{dt.datetime.now():%d/%m/%Y %H:%M}"}}
+        try:
+            req = urllib.request.Request(cfg["supabase_url"].rstrip("/") + "/rest/v1/rpc/lz_flag_set",
+                                         data=json.dumps(body, ensure_ascii=False).encode(),
+                                         headers={"apikey": cfg["key"], "Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=20).read()
+            log(f"✓ Survey forms status published to the site (week {week[8:]}/{week[5:7]})")
+        except Exception as ex:
+            log(f"  (Publishing survey forms status failed: {ex})")
 
 
 def printed_forms():
@@ -1327,7 +1327,7 @@ def handle_forms(plan_rows, auto):
     """נשלח אוטומטית למדפסת (איגור ביקש, 29/11/2026). משימות השבוע בלי טופס חתום: הודעה."""
     forms, missing, status = find_forms(plan_rows)
     if forms:
-        log(f"🖨 {len(forms)} new signed survey forms for this week's installations, sending to {PRINTER_EMAIL}:")
+        log(f"🖨 {len(forms)} new signed survey forms for this/next week's installations, sending to {PRINTER_EMAIL}:")
         send_forms_to_printer(forms)
         now_s = f"{dt.datetime.now():%d/%m/%Y %H:%M}"
         for k, v in status.items():
@@ -1339,10 +1339,10 @@ def handle_forms(plan_rows, auto):
         log("✓ No new signed survey forms to print")
     publish_forms_status(status)
     if missing:
-        log(f"! {len(missing)} installations this week have no signed survey form yet:")
+        log(f"! {len(missing)} installations this/next week have no signed survey form yet:")
         for p in missing:
             log(f"   - {p['date'][8:]}/{p['date'][5:7]} {p['site']} | {p['task']} | safe {p['device'] or '—'}")
-        title = f"לוז התקנות: {len(missing)} התקנות השבוע בלי טופס סיור חתום"
+        title = f"לוז התקנות: {len(missing)} התקנות השבוע והבא בלי טופס סיור חתום"
         if auto:   # ברקע: התראה בפינה, פעם אחת עד שהרשימה משתנה
             notify(title, ", ".join(f"{p['site']} ({day_label(p['date'])})" for p in missing[:4]) + ("…" if len(missing) > 4 else ""))
         else:      # ב-run.bat: תמיד חלון עם כל הרשימה
