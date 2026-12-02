@@ -883,6 +883,14 @@ def publish_to_viewer(plan_rows, email_rows, source):
     archive_weeks(cfg, plan_rows, email_rows, source)
 
 
+EILAT_STREET = re.compile(r"(אח[\"״']?י|רח['׳]?|רחוב|שד['׳]?|שדרות|דרך|כיכר|סמטת)\s*אילת|אילת\s*\d")
+
+
+def is_eilat(p):
+    """האתר או העיר הם אילת. רחוב בשם אילת בעיר אחרת (אח"י אילת 7 קרית חיים) לא נחשב."""
+    return "אילת" in f"{p.get('site', '')} {p.get('region', '')}" or "אילת" in EILAT_STREET.sub("", str(p.get("address") or ""))
+
+
 def week_of(d):
     x = dt.date.fromisoformat(d)
     return (x - dt.timedelta(days=(x.weekday() + 1) % 7)).isoformat()   # השבוע מתחיל ביום ראשון
@@ -1103,7 +1111,7 @@ def main():
     # כספת לאילת באחד הימים: צריך להכין אותה עד יום ראשון של אותו שבוע
     if plan_path:
         today = dt.date.today().isoformat()
-        eilat = [p for p in parse_plan(plan_rows) if "אילת" in f"{p['site']} {p.get('address', '')}" and p["date"] >= today
+        eilat = [p for p in parse_plan(plan_rows) if is_eilat(p) and p["date"] >= today
                  and week_of(p["date"]) >= today]   # מיום שני של אותו שבוע הכספת כבר הוכנה, אין צורך להזכיר
         for w in sorted({week_of(p["date"]) for p in eilat}):
             ps = [p for p in eilat if week_of(p["date"]) == w]
