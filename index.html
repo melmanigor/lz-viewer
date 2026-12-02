@@ -101,7 +101,8 @@ button.stat:hover{filter:brightness(.96)}
 .note-box.cash{background:#fff4d6;color:#7a4d00;border-color:#f0c24b}
 .note-box.ins{background:#dcfce7;color:#14532d;border-color:#4ade80}
 .formrow{display:flex;align-items:center;gap:6px;font-size:.85rem;font-weight:600;border-radius:8px;padding:5px 10px}
-.formrow.sent{background:#ecfdf5;color:#065f46}
+.formrow.sent{background:#ecfdf5;color:#065f46;justify-content:space-between;flex-wrap:wrap}
+.formopen{font:inherit;font-size:.85rem;font-weight:700;border:1px solid currentColor;background:transparent;color:inherit;border-radius:999px;padding:3px 12px;cursor:pointer}
 .formrow.missing{background:#fef2f2;color:#991b1b;border:1px dashed #f87171}
 .forms-sum{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.9rem;margin:6px 0 2px}
 .forms-sum .fs{border-radius:999px;padding:3px 12px;font-weight:700}
@@ -273,7 +274,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.38 · 02/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.39 · 02/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -781,10 +782,27 @@ async function loadFormFlag(w){
 function formRow(src){
   const f = formFlags[state.week], it = f && f.items && f.items[formKey(src)];
   if (!it || COIN_ONLY_MODELS.test(String(src.model || "").replace(/\+?\s*מטבעות/g, "").trim())) return "";
+  const btn = it.pdf ? `<button type="button" class="formopen" data-fk="${esc(formKey(src))}">📄 פתח טופס</button>` : "";
   return it.st === "sent"
-    ? `<div class="formrow sent">🖨 טופס סיור חתום נשלח להדפסה${it.at ? ` · ${esc(it.at.slice(0,5))} ${esc(it.at.slice(11))}` : ""}</div>`
+    ? `<div class="formrow sent"><span>🖨 טופס סיור חתום נשלח להדפסה${it.at ? ` · ${esc(it.at.slice(0,5))} ${esc(it.at.slice(11))}` : ""}</span>${btn}</div>`
     : `<div class="formrow missing">🖨 טופס סיור חתום: עוד לא נמצא</div>`;
 }
+async function openForm(key, btn){
+  const was = btn.textContent; btn.textContent = "טוען…"; btn.disabled = true;
+  try{
+    const r = await rpc("lz_form_get", { p_token: getToken(), p_key: key });
+    if (!r || !r.pdf) throw 0;
+    const bin = atob(r.pdf), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    // a file link works everywhere: the phone opens it in its PDF viewer, a computer opens or saves it
+    const a = document.createElement("a"); a.href = url; a.download = r.name || "טופס סיור.pdf"; a.target = "_blank";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }catch{ toast("לא הצלחתי לפתוח את הטופס"); }
+  btn.textContent = was; btn.disabled = false;
+}
+document.addEventListener("click", e => { const b = e.target.closest(".formopen"); if (b) openForm(b.dataset.fk, b); });
 function updateFormsSum(){
   const el = $("formsSum"); if (!el) return;
   const f = formFlags[state.week];

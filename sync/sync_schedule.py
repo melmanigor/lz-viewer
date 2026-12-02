@@ -1260,7 +1260,8 @@ def find_forms(plan_rows):
         covered.update(rows)
         for k in rows:
             st = {"st": "sent", "at": done[item.EntryID].get("at", "")} if item.EntryID in done else {"st": "new"}
-            status[form_key(tasks[k])] = {**st, "form": f"{received:%d/%m/%Y}", "week": week_of(tasks[k]["date"])}
+            status[form_key(tasks[k])] = {**st, "form": f"{received:%d/%m/%Y}", "week": week_of(tasks[k]["date"]),
+                                          "_eid": item.EntryID, "_pdf": pdfs[0]}
         if item.EntryID in done:
             continue
         p = tasks[rows[0]]
@@ -1279,7 +1280,7 @@ def publish_forms_status(status):
         return
     import urllib.request
     for week in sorted({v.get("week") for v in status.values() if v.get("week")}):
-        items = {k: {kk: vv for kk, vv in v.items() if kk != "week"} for k, v in status.items() if v.get("week") == week}
+        items = {k: {kk: vv for kk, vv in v.items() if kk != "week" and not kk.startswith("_")} for k, v in status.items() if v.get("week") == week}
         body = {"p_token": cfg["admin_token"], "p_key": f"forms:{week}",
                 "p_value": {"items": items, "updated": f"{dt.datetime.now():%d/%m/%Y %H:%M}"}}
         try:
@@ -1290,6 +1291,51 @@ def publish_forms_status(status):
             log(f"✓ Survey forms status published to the site (week {week[8:]}/{week[5:7]})")
         except Exception as ex:
             log(f"  (Publishing survey forms status failed: {ex})")
+
+
+def upload_forms(status):
+    """שומר את ה-PDF של כל טופס שנמצא באתר, כדי שאפשר יהיה לפתוח אותו מהכרטיס (רק למי שמחובר)."""
+    try:
+        cfg = json.loads(VIEWER_CONFIG.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    import urllib.request
+    import tempfile
+    path = OUTPUT_DIR / "uploaded_forms.json"
+    try:
+        up = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        up = {}
+    tmp = Path(tempfile.mkdtemp())
+    for key, v in status.items():
+        if not v.get("_pdf"):
+            continue
+        if up.get(key) == v["_eid"]:
+            v["pdf"] = True
+            continue
+        try:
+            p = tmp / "form.pdf"
+            v["_pdf"].SaveAsFile(str(p))
+            data = p.read_bytes()
+            if len(data) > 15 * 1024 * 1024:
+                log(f"  (Form for {key} is too big to attach in the app: {len(data) // 1024 // 1024} MB)")
+                continue
+            body = {"p_token": cfg["admin_token"], "p_key": key, "p_week": v.get("week", ""),
+                    "p_name": v["_pdf"].FileName, "p_pdf_b64": base64.b64encode(data).decode()}
+            req = urllib.request.Request(cfg["supabase_url"].rstrip("/") + "/rest/v1/rpc/lz_form_put",
+                                         data=json.dumps(body, ensure_ascii=False).encode(),
+                                         headers={"apikey": cfg["key"], "Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=120).read()
+            up[key] = v["_eid"]
+            v["pdf"] = True
+            log(f"  ✓ Form attached in the app: {key}")
+        except Exception as ex:
+            log(f"  (Attaching form {key} in the app failed: {ex})")
+    try:
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(up, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def printed_forms():
@@ -1331,11 +1377,13 @@ def handle_forms(plan_rows, auto):
         for k, v in status.items():
             if v["st"] == "new":
                 v.update(st="sent", at=now_s)
+        upload_forms(status)
         publish_forms_status(status)
         notify(f"לוז התקנות: {len(forms)} טפסי סיור נשלחו להדפסה",
                ", ".join(f"{f['plan']['site']} ({f['device']})" for f in forms[:4]))
     else:
         log("✓ No new signed survey forms to print")
+        upload_forms(status)
         publish_forms_status(status)
     if missing:
         log(f"! {len(missing)} installations this/next week have no signed survey form yet:")
