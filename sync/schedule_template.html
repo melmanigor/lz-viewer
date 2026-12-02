@@ -465,8 +465,9 @@ function noteHtml(p, task){
   const t = p.notes.replace(/\s+/g, " ").trim();
   let out = "";
   // banknotes: "8000 שטרות", or a standalone 3-5 digit number like "התקנה 8000" (not stairs, not part of a serial)
-  const m = t.match(/(?<![\dA-Za-z])(\d{3,5})(?![\dA-Za-z])(?!\s*(מדרג|ס"מ|ס״מ|מטר))/);
-  if (m || /שטרות/.test(t)) out += `<div class="note-box cash"><span class="ic" aria-hidden="true">💵</span><span>${m ? `<b>${m[1]} שטרות</b>` : esc(t)}</span></div>`;
+  // banknotes: 3-5 digits, never starting with 0, and not a serial/safe number ("סריאלי 08286", "כספת 72501")
+  const m = t.match(/(?<![\dA-Za-z])(?<!(סריאל[י]?|סיריאל|כספת|מספר|מכשיר|מס['׳]?)\s*)([1-9]\d{2,4})(?![\dA-Za-z])(?!\s*(מדרג|ס"מ|ס״מ|מטר))/);
+  if (m || /שטרות/.test(t)) out += `<div class="note-box cash"><span class="ic" aria-hidden="true">💵</span><span>${m ? `<b>${m[2]} שטרות</b>` : esc(t)}</span></div>`;
   // technical setup: SIM / network / reset instructions
   if (/סים|SIM|לאפס|איפוס|ריסט|פרטנר|סלקום|פלאפון|גולן|הוט מובייל|להגדיר/i.test(t)){
     const tech = t.replace(new RegExp("^" + task + "\\s*[,.]?\\s*"), "").replace(m ? m[0] : "\u0000", "").replace(/^[\s,.\-]+|[\s,.\-]+$/g, "").replace(/שטרות/, "").trim();

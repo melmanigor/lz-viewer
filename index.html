@@ -273,7 +273,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.36 · 02/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.37 · 02/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -573,8 +573,9 @@ function noteHtml(p, task){
   const t = p.notes.replace(/\s+/g, " ").trim();
   let out = "";
   // banknotes: "8000 שטרות", or a standalone 3-5 digit number like "התקנה 8000" (not stairs, not part of a serial)
-  const m = t.match(/(?<![\dA-Za-z])(\d{3,5})(?![\dA-Za-z])(?!\s*(מדרג|ס"מ|ס״מ|מטר))/);
-  if (m || /שטרות/.test(t)) out += `<div class="note-box cash"><span class="ic" aria-hidden="true">💵</span><span>${m ? `<b>${m[1]} שטרות</b>` : esc(t)}</span></div>`;
+  // banknotes: 3-5 digits, never starting with 0, and not a serial/safe number ("סריאלי 08286", "כספת 72501")
+  const m = t.match(/(?<![\dA-Za-z])(?<!(סריאל[י]?|סיריאל|כספת|מספר|מכשיר|מס['׳]?)\s*)([1-9]\d{2,4})(?![\dA-Za-z])(?!\s*(מדרג|ס"מ|ס״מ|מטר))/);
+  if (m || /שטרות/.test(t)) out += `<div class="note-box cash"><span class="ic" aria-hidden="true">💵</span><span>${m ? `<b>${m[2]} שטרות</b>` : esc(t)}</span></div>`;
   // technical setup: SIM / network / reset instructions
   if (/סים|SIM|לאפס|איפוס|ריסט|פרטנר|סלקום|פלאפון|גולן|הוט מובייל|להגדיר/i.test(t)){
     const tech = t.replace(new RegExp("^" + task + "\\s*[,.]?\\s*"), "").replace(m ? m[0] : "\u0000", "").replace(/^[\s,.\-]+|[\s,.\-]+$/g, "").replace(/שטרות/, "").trim();
