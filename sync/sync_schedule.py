@@ -1220,7 +1220,8 @@ def find_forms(plan_rows):
     today = dt.date.today()
     start = today - dt.timedelta(days=(today.weekday() + 1) % 7)            # יום ראשון של השבוע הזה
     end = start + dt.timedelta(days=13)                                       # שבת של השבוע הבא (איגור, 2/12: גם השבוע הבא)
-    tasks = [p for p in parse_plan(plan_rows) if today.isoformat() <= p["date"] <= end.isoformat()]   # ימים שעברו לא רלוונטיים
+    tasks = [p for p in parse_plan(plan_rows) if today.isoformat() <= p["date"] <= end.isoformat()   # ימים שעברו לא רלוונטיים
+             and not re.fullmatch(r"CDS\s*-?\s*508", re.sub(r"\+?\s*מטבעות", "", str(p.get("model") or "")).strip(), re.I)]   # מכלול מטבעות בלבד: אין טופס סיור
     if not tasks:
         return [], [], {}
     done = printed_forms()
