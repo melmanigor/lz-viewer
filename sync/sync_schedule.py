@@ -82,7 +82,7 @@ def show_box(title, body):
         return
     try:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(0, body, title, 0x40 | 0x40000 | 0x00100000 | 0x00080000)   # מידע, למעלה, RTL
+        ctypes.windll.user32.MessageBoxW(0, body, title, 0x40 | 0x10000 | 0x40000 | 0x00100000 | 0x00080000)   # מידע, קדימה, למעלה, RTL
     except Exception:
         log(f"[box] {title}\n{body}")
 
@@ -119,11 +119,8 @@ def notify(title, body):
         subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
                        check=True, timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception:
-        try:
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(0, body, title, 0x40 | 0x40000)
-        except Exception:
-            log(f"[alert] {title}: {body}")
+        # בלי חלון הודעה כגיבוי: חלון כזה מחכה ל-OK, ואם הוא נפתח מאחורי חלונות אחרים הסקריפט נראה תקוע
+        log(f"[alert] {title}: {body}")
 
 
 # ================================================================ Outlook
@@ -1333,11 +1330,12 @@ def handle_forms(plan_rows, auto):
         for k, v in status.items():
             if v["st"] == "new":
                 v.update(st="sent", at=now_s)
+        publish_forms_status(status)
         notify(f"לוז התקנות: {len(forms)} טפסי סיור נשלחו להדפסה",
                ", ".join(f"{f['plan']['site']} ({f['device']})" for f in forms[:4]))
     else:
         log("✓ No new signed survey forms to print")
-    publish_forms_status(status)
+        publish_forms_status(status)
     if missing:
         log(f"! {len(missing)} installations this/next week have no signed survey form yet:")
         for p in missing:
