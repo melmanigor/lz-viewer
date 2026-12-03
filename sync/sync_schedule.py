@@ -883,6 +883,11 @@ def publish_to_viewer(plan_rows, email_rows, source):
 EILAT_STREET = re.compile(r"(אח[\"״']?י|רח['׳]?|רחוב|שד['׳]?|שדרות|דרך|כיכר|סמטת)\s*אילת|אילת\s*\d")
 
 
+def is_coin_only(p):
+    """CDS508 = מכלול מטבעות בלבד, לא כספת."""
+    return bool(re.fullmatch(r"CDS\s*-?\s*508", re.sub(r"\+?\s*מטבעות", "", str(p.get("model") or "")).strip(), re.I))
+
+
 def is_eilat(p):
     """האתר או העיר הם אילת. רחוב בשם אילת בעיר אחרת (אח"י אילת 7 קרית חיים) לא נחשב."""
     return "אילת" in f"{p.get('site', '')} {p.get('region', '')}" or "אילת" in EILAT_STREET.sub("", str(p.get("address") or ""))
@@ -1113,11 +1118,13 @@ def main():
         for w in sorted({week_of(p["date"]) for p in eilat}):
             ps = [p for p in eilat if week_of(p["date"]) == w]
             sun = dt.date.fromisoformat(w)
-            log(f"🔔 Eilat safe ({len(ps)}): prepare by Sunday {sun.day}/{sun.month}")
+            coins = [p for p in ps if is_coin_only(p)]
+            what = "מכלול מטבעות לאילת" if len(coins) == len(ps) else "כספת / מכלול מטבעות לאילת" if coins else "כספת לאילת"
+            log(f"🔔 Eilat {'coin unit' if len(coins) == len(ps) else 'safe'} ({len(ps)}): prepare by Sunday {sun.day}/{sun.month}")
             for p in ps:
-                log(f"   - {p['date'][8:]}/{p['date'][5:7]} {p['site']} | {p['task']} | safe {p['device'] or '—'}")
+                log(f"   - {p['date'][8:]}/{p['date'][5:7]} {p['site']} | {p['task']} | {'coin unit only' if is_coin_only(p) else 'safe'} {p['device'] or '—'}")
             if args.auto:   # בהרצה רגילה ההודעה קופצת באתר אחרי הכניסה
-                notify(f"כספת לאילת: להכין עד יום ראשון {sun.day}/{sun.month}",
+                notify(f"{what}: להכין עד יום ראשון {sun.day}/{sun.month}",
                        ", ".join(f"{p['site']} ({day_label(p['date'])})" for p in ps[:3]))
 
     if plan_path and email_rows:
