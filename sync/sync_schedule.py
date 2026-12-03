@@ -1177,17 +1177,35 @@ def _tokens(t):
     return [w for w in re.split(r"[\s\-–_(),.'\"״׳/]+", str(t or "")) if len(w) >= 2 and not w.isdigit()]
 
 
+SUBJ_SITE_RE = re.compile(r"אתר\s+(.+?)(?:\s+לשירות\b|\s*\(|\s+-?\s*לקוח\b|\.pdf$|$)")
+FORM_FILLER = {"לוודא", "הקמת", "משימה", "סניף", "לשירות"}
+
+
+def _words(t):
+    return {w.lower() for w in _tokens(t)}
+
+
 def form_matches(subject, p):
-    """טופס שייך למשימה אם מספר הכספת מופיע בנושא, או אם כמעט כל המילים בשם האתר מופיעות בנושא
-    (בטופס של "מערכת כינון לקוח - סיכום סיור" אין מספר כספת, רק שם האתר)."""
+    """טופס שייך למשימה רק אם זה בדיוק אותו אתר (איגור, 3/12: נשלח טופס של שופרסל ויצמן במקום רוטשילד).
+    1. מספר הכספת מופיע בנושא -> שייך.
+    2. אחרת לפי שם: כל מילה בשם האתר שבנושא חייבת להופיע בשם האתר או בכתובת באקסל
+       (ויצמן לא מופיע ב"שופרסל שלי רוטשילד כפר סבא" -> לא שייך),
+       וכל מילה בשם האתר באקסל חייבת להופיע בנושא (מילים שלמות, לא חלק ממילה)."""
+    m = SUBJ_SITE_RE.search(subject)
+    if m:   # שם אתר אחר בנושא -> לא שייך, גם אם מופיע בו מספר
+        form_site = {w for w in _words(m.group(1)) - FORM_FILLER - {"compusafe"} if not w.isdigit()}
+        if not form_site <= (_words(p["site"]) | _words(p.get("address") or "")):
+            return False
     dn = re.sub(r"\D", "", str(p.get("device") or ""))
     if len(dn) >= 4 and dn in re.findall(r"\d{4,}", subject):
         return True
-    words, subj = [w.lower() for w in _tokens(p["site"])], subject.lower()   # BE פארם = be פארם
-    if len(words) < 2:
+    plan_site = _words(p["site"]) - FORM_FILLER
+    if len(plan_site) < 2:
         return False
-    hit = sum(1 for w in words if w in subj)
-    return hit >= 2 and hit / len(words) >= 0.75
+    subj_all = _words(subject)
+    if not plan_site <= subj_all:
+        return False
+    return bool(m)   # לא מזהים את שם האתר בנושא: לא שולחים, עדיף "חסר" מטופס של אתר אחר
 
 
 def forms_store_folders(ns):
