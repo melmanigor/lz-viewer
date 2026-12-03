@@ -2,6 +2,36 @@
 <html lang="he"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}[hidden]{display:none!important}.eilat{background:#fff4d6;color:#5a3d00;border:1px solid #f0c24b;border-inline-start:6px solid #e0a100;border-radius:12px;padding:12px 16px}
 .eilat ul{margin:6px 0 0;padding-inline-start:20px}
 @media (prefers-color-scheme: dark){.eilat{background:#3a2c08;color:#ffe3a0;border-color:#8a6a14}}
+
+/* ---------- v1.40 card redesign: calmer, clearer hierarchy ---------- */
+.board{gap:18px}
+.day{background:color-mix(in srgb,var(--surface) 55%,var(--bg));border:1px solid var(--line);border-radius:14px;padding:10px;gap:12px}
+.dayhead{border:0;background:var(--ink);color:var(--surface);border-radius:10px;padding:8px 12px;align-items:center;position:sticky;top:0;z-index:2}
+.dayhead h3{font-size:1.15rem}
+.dayhead .d{color:inherit;opacity:.8;font-size:.95rem}
+.card{border:1px solid var(--line);border-top:5px solid var(--c);border-inline-start-width:1px;border-radius:12px;padding:12px 14px;gap:10px;box-shadow:0 1px 2px rgba(0,0,0,.05),0 4px 14px rgba(0,0,0,.05)}
+.chead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.chead .tasktag{font-size:.95rem;padding:3px 12px}
+.pill{font-size:.8rem;padding:3px 10px;border-radius:999px}
+.card .site{font-family:var(--f-display);font-size:1.15rem;font-weight:700;line-height:1.3}
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:-4px}
+.chips .meta{font-size:.85rem;color:var(--muted)}
+.ids{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.idrow{flex-direction:column;align-items:flex-start;gap:0;padding:8px 10px;border-radius:10px}
+.idrow .k,.serial.idrow .k{min-width:0;font-size:.75rem}
+.idrow .v,.serial.idrow .v{font-size:1.2rem;line-height:1.25}
+.serial.idrow{background:var(--bg)}
+.serial.idrow .note,.serial .none{font-size:.9rem;font-weight:600}
+.note-box{padding:8px 10px;border-radius:10px}
+.cfoot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border-top:1px dashed var(--line);padding-top:8px}
+.cfoot details{margin-inline-start:auto}
+.fchip{font-size:.8rem;font-weight:700;border-radius:999px;padding:2px 10px;white-space:nowrap}
+.fchip.sent{background:#ecfdf5;color:#065f46}
+.fchip.missing{background:#fef2f2;color:#991b1b}
+.formopen{padding:2px 10px;font-size:.8rem}
+.diffs{border-radius:10px}
+@media (prefers-color-scheme: dark){.fchip.sent{background:#0f2e1c;color:#bbf7d0}.fchip.missing{background:#3a1d1b;color:#fecaca}.card{box-shadow:none}}
+@media (max-width:380px){.ids{grid-template-columns:1fr}}
 </style><title>לוז התקנות</title><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="לוז התקנות"><meta name="theme-color" content="#0d6b5c"><link rel="manifest" href="manifest.json?v=14"><link rel="icon" href="icon-192-v2.png"><link rel="apple-touch-icon" href="apple-touch-icon-v2.png"></head><body>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -274,7 +304,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.39 · 02/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.40 · 03/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -463,19 +493,24 @@ function card(it){
     : `<span class="k">סריאל</span><span class="none">חסר</span>`;
   const more = p && (p.contact || p.address || p.notes) ? `<details><summary>פרטי אתר</summary>
       ${p.address ? `<div>כתובת: ${esc(p.address)}</div>` : ""}${p.contact ? `<div>איש קשר: ${esc(p.contact)}</div>` : ""}${p.notes ? `<div>הערות: ${esc(p.notes)}</div>` : ""}</details>` : "";
+  const safe = (p && p.device) || (e && e.device) || "—";
+  const showDiffs = it.diffs.length && it.status !== "pending" && (it.status !== "missing" || it.e) && it.status !== "extra";
+  const fr = formRow(src);
   return `<article class="card ${cls}">
-    <div class="tasktag ${src.task === "החלפה" ? "t-swap" : "t-new"}">${src.task === "החלפה" ? "⇄" : "＋"} ${esc(src.task)}</div>
-    <div class="row1"><span class="sitewrap"><span class="site">${esc(src.site)}</span>${baseModel ? `<span class="mchip">${esc(baseModel)}</span>` : ""}${coinUnit ? `<span class="coinchip">🪙 מכלול מטבעות בלבד</span>` : coins ? `<span class="coinchip">🪙 מטבעות</span>` : ""}</span><span class="pill">${label}</span></div>
-    <div class="meta"><span>${esc(src.supplier)}</span>${p && p.region ? `<span>${esc(p.region)}</span>` : ""}</div>
+    <header class="chead">
+      <span class="tasktag ${src.task === "החלפה" ? "t-swap" : "t-new"}">${src.task === "החלפה" ? "⇄" : "＋"} ${esc(src.task)}</span>
+      <span class="pill">${label}</span>
+    </header>
+    <div class="site">${esc(src.site)}</div>
+    <div class="chips">${baseModel ? `<span class="mchip">${esc(baseModel)}</span>` : ""}${coinUnit ? `<span class="coinchip">🪙 מכלול מטבעות בלבד</span>` : coins ? `<span class="coinchip">🪙 מטבעות</span>` : ""}<span class="meta">${esc(src.supplier)}${p && p.region ? ` · ${esc(p.region)}` : ""}</span></div>
     <div class="ids">
-      <div class="idrow safe"><span class="k">מספר כספת</span><span class="v">${esc((p && p.device) || (e && e.device) || "—")}</span></div>
+      <div class="idrow safe"><span class="k">מספר כספת</span><span class="v">${esc(safe)}</span></div>
       <div class="serial idrow">${serialHtml}</div>
     </div>
-    ${formRow(src)}
     ${(p && p.ins) || (e && e.ins) ? `<div class="note-box ins"><span class="ic" aria-hidden="true">🛡️</span><span><b>ביטוח ברינקס</b></span></div>` : ""}${noteHtml(p, src.task)}
     ${tags.length ? `<div class="tags">${tags.map(t => `<span class="tag">${t}</span>`).join("")}</div>` : ""}
-    ${it.diffs.length && (it.status !== "missing" || it.e) && it.status !== "extra" ? `<ul class="diffs">${it.diffs.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
-    ${more}
+    ${showDiffs ? `<ul class="diffs">${it.diffs.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
+    ${fr || more ? `<footer class="cfoot">${fr}${more}</footer>` : ""}
   </article>`;
 }
 
@@ -782,10 +817,10 @@ async function loadFormFlag(w){
 function formRow(src){
   const f = formFlags[state.week], it = f && f.items && f.items[formKey(src)];
   if (!it || COIN_ONLY_MODELS.test(String(src.model || "").replace(/\+?\s*מטבעות/g, "").trim())) return "";
-  const btn = it.pdf ? `<button type="button" class="formopen" data-fk="${esc(formKey(src))}">📄 פתח טופס</button>` : "";
-  return it.st === "sent"
-    ? `<div class="formrow sent"><span>🖨 טופס סיור חתום נשלח להדפסה${it.at ? ` · ${esc(it.at.slice(0,5))} ${esc(it.at.slice(11))}` : ""}</span>${btn}</div>`
-    : `<div class="formrow missing">🖨 טופס סיור חתום: עוד לא נמצא</div>`;
+  if (it.st !== "sent") return `<span class="fchip missing" title="טופס סיור חתום עוד לא נמצא במייל">🖨 טופס סיור: חסר</span>`;
+  const when = it.at ? ` ${esc(it.at.slice(0,5))}` : "";
+  return `<span class="fchip sent" title="טופס סיור חתום נשלח להדפסה${it.at ? " " + esc(it.at) : ""}">🖨 טופס נשלח${when}</span>`
+    + (it.pdf ? `<button type="button" class="formopen" data-fk="${esc(formKey(src))}">📄 פתח טופס</button>` : "");
 }
 async function openForm(key, btn){
   const was = btn.textContent; btn.textContent = "טוען…"; btn.disabled = true;
