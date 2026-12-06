@@ -184,7 +184,7 @@ body.out header.top > div{width:100%}
 .lf input{font:inherit;font-size:1rem;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px}
 .lerr{color:var(--bad);font-size:.9rem}
 a.btn{text-decoration:none}
-body.out .bar,body.out #stats,body.out #board,body.out #issuesPanel,body.out .note:not(#login .note),body.out #reload,body.out #logout,body.out #copyBtn,body.out #upBtn{display:none!important}
+body.out .bar,body.out #stats,body.out #board,body.out #issuesPanel,body.out .note:not(#login .note),body.out #reload,body.out #logout,body.out #copyBtn,body.out #upBtn,body.out #usersBtn{display:none!important}
 .days{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
 .days button{font:inherit;flex:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:6px 12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;line-height:1.2;min-width:58px}
 .days button small{color:var(--muted);font-size:.75rem;font-family:var(--f-mono)}
@@ -213,6 +213,20 @@ body.out #eilat,body.out #eilatModal,body.out #pubBar,body.out #arcBar,body.out 
 .modal h2{margin:8px 0 10px;font-size:1.2rem}
 .modal ul{text-align:start;margin:0 0 16px;padding-inline-start:20px;line-height:1.7}
 .modal .btn{width:100%;padding:12px;font-size:1.05rem;border-radius:12px}
+.um{max-width:460px;text-align:start;border-top-color:var(--accent);max-height:90vh;overflow:auto}
+.um h2{text-align:center}
+.um-list{display:flex;flex-direction:column;gap:8px;margin:0 0 14px}
+.um-row{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.um-row b{flex:1;font-size:1.05rem;direction:ltr;text-align:start}
+.um-row .tag{font-size:.75rem;color:var(--muted)}
+.modal .um-row .btn{width:auto;padding:6px 10px;font-size:.85rem;border-radius:8px}
+.modal .um-row .btn.del{color:var(--bad)}
+.um form{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:12px}
+.um form h3{margin:0;font-size:1rem}
+.um .lf input{direction:ltr;text-align:start}
+.um .um-msg{font-size:.9rem;min-height:1.2em}
+.um .um-msg.err{color:var(--bad)}
+.um .um-msg.ok{color:var(--ok,#1a7f37)}
 .ver{text-align:center;color:var(--muted);font-size:.8rem;margin-top:8px}
 body.out .ver{color:rgba(255,255,255,.75)}
 #upBtn[aria-expanded="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -260,7 +274,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
       <h1>לוז התקנות שבועי</h1></div>
       <p class="sub" id="vupd">לוז התקנות והחלפות לשבוע</p>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="reload" type="button">רענן</button><button class="btn" id="logout" type="button">יציאה</button><button class="btn" id="copyBtn" type="button">העתק לוז כטקסט</button><button class="btn" id="upBtn" type="button" hidden aria-expanded="false">העלאה ידנית</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="reload" type="button">רענן</button><button class="btn" id="logout" type="button">יציאה</button><button class="btn" id="copyBtn" type="button">העתק לוז כטקסט</button><button class="btn" id="upBtn" type="button" hidden aria-expanded="false">העלאה ידנית</button><button class="btn" id="usersBtn" type="button" hidden>משתמשים</button></div>
   </header>
 
   <div class="banner" id="vmsg" hidden></div>
@@ -317,12 +331,23 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.44 · 03/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.45 · 06/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
   <h2 id="smT"></h2><div id="smL" class="sm-list"></div>
   <button class="btn primary" id="smOk" type="button">סגור</button></div></div>
+<div class="modal-bg" id="usersModal" hidden><div class="modal um" role="dialog" aria-modal="true" aria-labelledby="umT">
+  <h2 id="umT">ניהול משתמשים</h2>
+  <div class="um-list" id="umList"></div>
+  <form id="umForm" autocomplete="off">
+    <h3 id="umFT">הוספת משתמש</h3>
+    <label class="lf">שם משתמש (אנגלית או מספרים)<input id="umU" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" required></label>
+    <label class="lf">סיסמה (לפחות 4 תווים)<input id="umP" type="text" autocomplete="new-password" required minlength="4"></label>
+    <button class="btn primary" type="submit" id="umSave">הוסף משתמש</button>
+    <span class="um-msg" id="umMsg" role="status"></span>
+  </form>
+  <button class="btn" id="umClose" type="button" style="margin-top:10px">סגור</button></div></div>
 <div class="modal-bg" id="eilatModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="emT">
   <div class="modal-ic" aria-hidden="true">🔔</div><h2 id="emT"></h2><ul id="emL"></ul>
   <button class="btn primary" id="emOk" type="button">הבנתי</button></div></div>
@@ -729,7 +754,7 @@ async function load(){
   const msg = $("vmsg");
   const token = getToken();
   if (!token){ showLogin(); return; }
-  document.body.classList.remove("out"); $("login").hidden = true;
+  document.body.classList.remove("out"); $("login").hidden = true; checkOwner();
   msg.textContent = "טוען את הלוז…"; msg.hidden = false;
   try{
     const r = await fetch(SB_URL + "/rest/v1/rpc/lz_get", { method: "POST",
@@ -767,7 +792,72 @@ $("login").addEventListener("submit", async ev => {
   }catch(e){ showLogin("אין חיבור כרגע. נסה שוב."); }
   finally{ b.disabled = false; b.textContent = "כניסה"; }
 });
-$("logout").onclick = () => { store.set("viewerToken", ""); history.replaceState(null, "", location.pathname); showLogin(); };
+$("logout").onclick = () => { $("usersBtn").hidden = true; store.set("viewerToken", ""); history.replaceState(null, "", location.pathname); showLogin(); };
+
+/* ---------- user management (only igor sees it; the server checks it too) ---------- */
+async function umCall(name, body){
+  const r = await fetch(SB_URL + "/rest/v1/rpc/" + name, { method: "POST", headers: { "apikey": SB_KEY, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const t = await r.text(); let j = null; try{ j = t ? JSON.parse(t) : null; }catch{}
+  if (!r.ok){
+    const m = (j && j.message) || "";
+    throw new Error(m.includes("bad_username") ? "שם משתמש: רק אותיות באנגלית, מספרים, נקודה, מקף או קו תחתון (2-30 תווים)."
+      : m.includes("short_password") ? "הסיסמה קצרה מדי. לפחות 4 תווים."
+      : m.includes("cannot_delete_owner") ? "אי אפשר למחוק את המשתמש שלך."
+      : m.includes("forbidden") || r.status === 401 || r.status === 403 ? "אין לך הרשאה לנהל משתמשים."
+      : r.status === 404 ? "ניהול המשתמשים עוד לא הופעל בשרת." : "אין חיבור כרגע. נסה שוב.");
+  }
+  return j;
+}
+async function checkOwner(){
+  try{ const w = await umCall("lz_whoami", { p_token: getToken() }); $("usersBtn").hidden = !(w && w.owner); }
+  catch{ $("usersBtn").hidden = true; }
+}
+function umMsg(t, cls){ const m = $("umMsg"); m.textContent = t || ""; m.className = "um-msg" + (cls ? " " + cls : ""); }
+function umEdit(u){
+  $("umU").value = u || ""; $("umU").readOnly = !!u; $("umP").value = "";
+  $("umFT").textContent = u ? `שינוי סיסמה ל־${u}` : "הוספת משתמש";
+  $("umSave").textContent = u ? "שמור סיסמה חדשה" : "הוסף משתמש";
+  umMsg(""); setTimeout(() => (u ? $("umP") : $("umU")).focus(), 0);
+}
+async function umLoad(){
+  const box = $("umList"); box.textContent = "טוען…";
+  try{
+    const list = await umCall("lz_users_list", { p_token: getToken() }) || [];
+    box.textContent = "";
+    for (const x of list){
+      const row = document.createElement("div"); row.className = "um-row";
+      const b = document.createElement("b"); b.textContent = x.username; row.append(b);
+      if (x.owner){ const t = document.createElement("span"); t.className = "tag"; t.textContent = "מנהל"; row.append(t); }
+      const ch = document.createElement("button"); ch.type = "button"; ch.className = "btn"; ch.textContent = "שנה סיסמה";
+      ch.onclick = () => umEdit(x.username); row.append(ch);
+      if (!x.owner){
+        const del = document.createElement("button"); del.type = "button"; del.className = "btn del"; del.textContent = "מחק";
+        del.onclick = async () => {
+          if (del.dataset.sure !== "1"){ del.dataset.sure = "1"; del.textContent = "בטוח? לחץ שוב"; setTimeout(() => { del.dataset.sure = ""; del.textContent = "מחק"; }, 4000); return; }
+          del.disabled = true;
+          try{ await umCall("lz_user_delete", { p_token: getToken(), p_username: x.username }); umMsg(`המשתמש ${x.username} נמחק.`, "ok"); umLoad(); }
+          catch(e){ umMsg(e.message, "err"); del.disabled = false; }
+        };
+        row.append(del);
+      }
+      box.append(row);
+    }
+  }catch(e){ box.textContent = ""; umMsg(e.message, "err"); }
+}
+$("usersBtn").onclick = () => { $("usersModal").hidden = false; umEdit(""); umLoad(); };
+$("umClose").onclick = () => { $("usersModal").hidden = true; };
+$("usersModal").addEventListener("click", e => { if (e.target === $("usersModal")) $("usersModal").hidden = true; });
+$("umForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const u = $("umU").value.trim().toLowerCase(), p = $("umP").value, b = $("umSave"), old = b.textContent;
+  b.disabled = true; b.textContent = "שומר…"; umMsg("");
+  try{
+    const r = await umCall("lz_user_set", { p_token: getToken(), p_username: u, p_password: p });
+    umEdit(""); umMsg(r === "updated" ? `הסיסמה של ${u} עודכנה.` : `המשתמש ${u} נוסף. שם משתמש: ${u}, סיסמה: ${p}`, "ok");
+    umLoad();
+  }catch(e){ umMsg(e.message, "err"); b.textContent = old; }
+  finally{ b.disabled = false; if (b.textContent === "שומר…") b.textContent = old; }
+});
 
 /* ---------- gaps email to Brinks (opens your mail app, you press Send) ---------- */
 const GAPS_TO = "Ariel.Zakuta@brinksinc.com;Leonid.Rubinshtein@brinksinc.com";
