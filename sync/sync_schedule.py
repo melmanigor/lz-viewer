@@ -997,6 +997,54 @@ def build_page(plan_rows, email_rows, source):
     return t
 
 
+# ---------- SAFES (מלאי הכספות, Firebase safesmanager): בדיקת מלאי ביום ראשון ----------
+SAFES_API_KEY = "AIzaSyADKnPSG7zHuQn5HAu_NteM8lKK1OTZUjM"
+SAFES_DOCS = "https://firestore.googleapis.com/v1/projects/safesmanager/databases/(default)/documents/safes"
+
+
+def norm_serial(s):
+    return re.sub(r"[^0-9A-Z]", "", str(s or "").upper())
+
+
+def safes_inventory():
+    """כל הכספות מ-SAFES: {סריאל מנורמל: [(isArchived, dispatchType, dispatchedAt date)]}. None אם אין חיבור."""
+    import urllib.request
+    try:
+        req = urllib.request.Request("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + SAFES_API_KEY,
+                                     data=b'{"returnSecureToken":true}', headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            tok = json.loads(r.read())["idToken"]
+        inv, page = {}, ""
+        while True:
+            req = urllib.request.Request(SAFES_DOCS + "?pageSize=300" + (f"&pageToken={page}" if page else ""),
+                                         headers={"Authorization": "Bearer " + tok})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                res = json.loads(r.read())
+            for d in res.get("documents", []):
+                f = d.get("fields", {})
+                val = lambda k: next(iter(f.get(k, {}).values()), None)
+                k = norm_serial(val("serialNumber"))
+                if k:
+                    at = str(val("dispatchedAt") or "")[:10]
+                    inv.setdefault(k, []).append((val("isArchived") is True, val("dispatchType"), at))
+            page = res.get("nextPageToken", "")
+            if not page:
+                return inv
+    except Exception as ex:
+        log(f"! SAFES check skipped (no connection): {ex}")
+        return None
+
+
+def not_in_stock(inv, serial, date):
+    """כמו באתר: במלאי, או יצא ללקוח הזה (עד 14 יום לפני המשימה) = בסדר. אחרת צריך לקלוט מחדש ב-SAFES."""
+    k = norm_serial(serial)
+    docs = inv.get(k) or inv.get(k.lstrip("0")) or []
+    if any(not arch for arch, _, _ in docs):
+        return False
+    since = (dt.date.fromisoformat(date) - dt.timedelta(days=14)).isoformat()
+    return not any(arch and typ != "destruction" and at and at >= since for arch, typ, at in docs)
+
+
 def main():
     ap = argparse.ArgumentParser(description="לוז התקנות שבועי מ-Outlook")
     ap.add_argument("--plan", help="קובץ תכנית התקנות מקומי (במקום Outlook)")
@@ -1126,6 +1174,24 @@ def main():
             if args.auto:   # בהרצה רגילה ההודעה קופצת באתר אחרי הכניסה
                 notify(f"{what}: להכין עד יום ראשון {sun.day}/{sun.month}",
                        ", ".join(f"{p['site']} ({day_label(p['date'])})" for p in ps[:3]))
+
+    # יום ראשון: כספת של השבוע שהסריאל שלה לא במלאי SAFES (למשל עדיין רשומה כיצאה ללקוח קודם) צריך לקלוט מחדש ב-SAFES
+    if email_rows and dt.date.today().weekday() == 6:
+        today = dt.date.today().isoformat()
+        rows = [e for e in email_rows if e.get("date") and week_of(e["date"]) == week_of(today) and e["date"] >= today
+                and norm_task(e.get("task")) in GAPS_TASKS and (e.get("serial") or "").strip() and not is_coin_only(e)]
+        inv = safes_inventory() if rows else None
+        if inv is not None:
+            miss = [e for e in rows if not_in_stock(inv, e["serial"], e["date"])]
+            if miss:
+                log(f"📦 {len(miss)} safes this week are not in SAFES stock (enter them again in SAFES):")
+                for e in miss:
+                    log(f"   - {e['date'][8:]}/{e['date'][5:7]} {e['site']} | serial {e['serial']}")
+                if args.auto:
+                    notify(f"{len(miss)} כספות השבוע לא במלאי SAFES" if len(miss) > 1 else "כספת השבוע לא במלאי SAFES",
+                           "לקלוט מחדש ב-SAFES: " + ", ".join(f"{e['serial']} ({e['site']})" for e in miss[:3]))
+            else:
+                log("✓ SAFES: all safes of this week are in stock")
 
     if plan_path and email_rows:
         # התקנה/החלפה שבאקסל ולא במייל הסריאלים: נשארות בלוז באותו יום, ומודיעים לך.

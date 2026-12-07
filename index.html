@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="he"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}[hidden]{display:none!important}.eilat{background:#fff4d6;color:#5a3d00;border:1px solid #f0c24b;border-inline-start:6px solid #e0a100;border-radius:12px;padding:12px 16px}
 .eilat ul{margin:6px 0 0;padding-inline-start:20px}
+.stockwarn{margin-top:8px}
 @media (prefers-color-scheme: dark){.eilat{background:#3a2c08;color:#ffe3a0;border-color:#8a6a14}}
 
 /* ---------- v1.40 card redesign: calmer, clearer hierarchy ---------- */
@@ -214,7 +215,7 @@ body.out .intake,body.out #pubBar,body.out #archive,body.out #arcBar{display:non
 .arc-weeks button small{color:var(--muted)}
 
 /* ---- polish layer ---- */
-body.out #eilat,body.out #eilatModal,body.out #pubBar,body.out #arcBar,body.out .intake{display:none!important}
+body.out #eilat,body.out #eilatModal,body.out #stockwarn,body.out #stockModal,body.out #pubBar,body.out #arcBar,body.out .intake{display:none!important}
 .modal-bg{position:fixed;inset:0;background:rgba(10,20,18,.55);display:grid;place-items:center;padding:16px;z-index:50}
 .modal{background:var(--surface);color:var(--ink);border-radius:20px;padding:24px 22px;max-width:420px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.3);border-top:6px solid #e0a100;text-align:center}
 .modal-ic{font-size:2.4rem;line-height:1}
@@ -312,6 +313,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
   <div class="banner pub" id="pubBar" hidden><span id="pubMsg">שינית את הלוז במכשיר הזה. עוד לא פורסם.</span><button class="btn primary" id="pubBtn" type="button">פרסם לשנינו</button></div>
   <div class="banner pub" id="arcBar" hidden><span id="arcMsg"></span><button class="btn" id="arcBack" type="button">חזרה ללוז הנוכחי</button></div>
   <div class="eilat" id="eilat" role="alert" hidden></div>
+  <div class="eilat stockwarn" id="stockwarn" role="alert" hidden></div>
   <div class="banner" id="banner" hidden style="display:none!important"></div>
 
   <section class="bar">
@@ -339,7 +341,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.46 · 07/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.47 · 07/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -356,6 +358,9 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <span class="um-msg" id="umMsg" role="status"></span>
   </form>
   <button class="btn" id="umClose" type="button" style="margin-top:10px">סגור</button></div></div>
+<div class="modal-bg" id="stockModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="skT">
+  <div class="modal-ic" aria-hidden="true">📦</div><h2 id="skT"></h2><p id="skP"></p><ul id="skL"></ul>
+  <button class="btn primary" id="skOk" type="button">הבנתי</button></div></div>
 <div class="modal-bg" id="eilatModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="emT">
   <div class="modal-ic" aria-hidden="true">🔔</div><h2 id="emT"></h2><ul id="emL"></ul>
   <button class="btn primary" id="emOk" type="button">הבנתי</button></div></div>
@@ -599,7 +604,7 @@ function render(){
   const b = $("banner");
   b.hidden = !state.sample;
   b.textContent = SOURCE.banner || "";
-  eilatBanner(items);
+  eilatBanner(items); stockBanner();
   if (!$("planStatus").textContent || state.sample) $("planStatus").textContent = state.planName ? `${state.planName}: ${state.plan.length} שורות` : "";
 }
 
@@ -707,7 +712,7 @@ async function safesStart(){
       const m = new Map();
       snap.forEach(d => { const x = d.data(), k = normSerial(x.serialNumber); if (!k) return;
         if (!m.has(k)) m.set(k, []); m.get(k).push({ id: d.id, ...x }); });
-      safes.bySerial = m; safes.ready = true; safes.err = ""; render();
+      safes.bySerial = m; safes.ready = true; safes.err = ""; render(); stockPopup();
     }, () => { safes.err = "אין חיבור ל-SAFES"; render(); });
   }catch(e){ safes.err = "אין חיבור ל-SAFES"; safes.started = false; render(); }
 }
@@ -753,6 +758,40 @@ async function safesUndo(b){
   try{ const fs = safes.fs; await fs.updateDoc(fs.doc(safes.db, "safes", b.dataset.id), { isArchived: false, dispatchedAt: null, dispatchedFrom: null }); toast("הכספת חזרה למלאי ב-SAFES"); }
   catch(e){ b.disabled = false; toast("לא הצלחתי לעדכן את SAFES. נסה שוב."); }
 }
+/* Sunday stock check (איגור, 7/12/2026): a safe of this week whose serial is not in SAFES stock
+   (e.g. still recorded as out to an earlier customer) must be entered again in SAFES. New or refurbished does not matter. */
+let stockPopupDone = false, stockSig = "";
+function stockMissing(){
+  if (!safes.ready || archiveWeek) return [];
+  const t = todayYmd(), w = weekOf(t);
+  return buildItems().filter(it => it.e && KEEP.has(itemTask(it)) && weekOf(it.date) === w && it.date >= t
+    && String(it.e.serial || "").trim() && !coinOnly(it.p, it.e) && !safesLookup(it.e.serial, it.date));
+}
+const stockLi = it => `<li>יום ${DAYS[toUTC(it.date).getUTCDay()]} ${dm(it.date)}: ${esc((it.p || it.e).site)} · סריאל <b class="mono">${esc(it.e.serial)}</b></li>`;
+const STOCK_HOWTO = "הסריאל לא נמצא במלאי של SAFES (או שהוא עדיין רשום כיצא ללקוח קודם). צריך לקלוט את הכספת מחדש ב-SAFES לפני היציאה.";
+function stockBanner(){
+  const el = $("stockwarn"); if (!el) return;
+  const hits = state.week === weekOf(todayYmd()) ? stockMissing() : [];
+  el.hidden = !hits.length; if (!hits.length) return;
+  el.innerHTML = `<b>📦 ${hits.length === 1 ? "כספת אחת השבוע לא במלאי SAFES" : hits.length + " כספות השבוע לא במלאי SAFES"}</b><div>${STOCK_HOWTO}</div><ul>${hits.map(stockLi).join("")}</ul>`;
+}
+function stockPopup(){   // Sunday only, once per app opening, after login
+  if (stockPopupDone || document.body.classList.contains("out") || archiveWeek || !safes.ready) return;
+  stockPopupDone = true;
+  if (new Date().getDay() !== 0) return;
+  const hits = stockMissing(); if (!hits.length) return;
+  const sig = hits.map(it => normSerial(it.e.serial)).sort().join(";") + "|" + todayYmd();
+  if (store.get("stockSeen", "") === sig) return;
+  stockSig = sig;
+  $("skT").textContent = hits.length === 1 ? "כספת אחת השבוע לא במלאי SAFES" : `${hits.length} כספות השבוע לא במלאי SAFES`;
+  $("skP").textContent = STOCK_HOWTO;
+  $("skL").innerHTML = hits.map(stockLi).join("");
+  if (!$("eilatModal").hidden) return void (stockPopupDone = false);   // show after the Eilat popup is closed
+  $("stockModal").hidden = false; $("skOk").focus();
+}
+$("skOk").onclick = () => { $("stockModal").hidden = true; if (stockSig) store.set("stockSeen", stockSig); };
+$("stockModal").addEventListener("click", e => { if (e.target.id === "stockModal") $("stockModal").hidden = true; });
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("stockModal").hidden = true; });
 document.addEventListener("click", e => { const d = e.target.closest(".sfdone"); if (d) return safesDispatch(d); const u = e.target.closest(".sfundo"); if (u) safesUndo(u); });
 
 function toast(msg){ const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2200); }
@@ -1135,7 +1174,7 @@ async function openWeek(w){
     window.scrollTo({ top: 0, behavior: "smooth" });
   }catch(e){ toast("טעינת השבוע נכשלה"); }
 }
-$("emOk").onclick = () => { $("eilatModal").hidden = true; if (eilatSig) store.set("eilatSeen", eilatSig); };
+$("emOk").onclick = () => { $("eilatModal").hidden = true; if (eilatSig) store.set("eilatSeen", eilatSig); stockPopup(); };
 $("eilatModal").addEventListener("click", e => { if (e.target.id === "eilatModal") $("eilatModal").hidden = true; });
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("eilatModal").hidden = true; });
 $("arcBack").onclick = () => { pickedDay = null; load(); };
