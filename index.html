@@ -28,9 +28,17 @@
 .fchip{font-size:.8rem;font-weight:700;border-radius:999px;padding:2px 10px;white-space:nowrap}
 .fchip.sent{background:#ecfdf5;color:#065f46}
 .fchip.missing{background:#fef2f2;color:#991b1b}
+.sfchip{font-size:.8rem;font-weight:700;border-radius:999px;padding:2px 10px;white-space:nowrap}
+.sfchip.out{background:#ecfdf5;color:#065f46}
+.sfchip.none{background:#f1f5f9;color:#64748b}
+.sfdone{font:inherit;font-size:.85rem;font-weight:800;border:0;background:#0f766e;color:#fff;border-radius:999px;padding:5px 14px;cursor:pointer}
+.sfdone[data-armed]{background:#b45309}
+.sfundo{font:inherit;font-size:.75rem;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;opacity:.7;padding:0}
+.card.done{opacity:.8}
+.pill.donepill{background:#059669;color:#fff}
 .formopen{padding:2px 10px;font-size:.8rem}
 .diffs{border-radius:10px}
-@media (prefers-color-scheme: dark){.fchip.sent{background:#0f2e1c;color:#bbf7d0}.fchip.missing{background:#3a1d1b;color:#fecaca}.card{box-shadow:none}}
+@media (prefers-color-scheme: dark){.sfchip.out{background:#0f2e1c;color:#bbf7d0}.sfchip.none{background:#1e293b;color:#94a3b8}.fchip.sent{background:#0f2e1c;color:#bbf7d0}.fchip.missing{background:#3a1d1b;color:#fecaca}.card{box-shadow:none}}
 @media (max-width:380px){.ids{grid-template-columns:1fr}}
 </style><title>לוז התקנות</title><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="לוז התקנות"><meta name="theme-color" content="#0d6b5c"><link rel="manifest" href="manifest.json?v=14"><link rel="icon" href="icon-192-v2.png"><link rel="apple-touch-icon" href="apple-touch-icon-v2.png"></head><body>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -331,7 +339,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.45 · 06/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.46 · 07/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -533,11 +541,11 @@ function card(it){
       ${p.address ? `<div>כתובת: ${esc(p.address)}</div>` : ""}${p.contact ? `<div>איש קשר: ${esc(p.contact)}</div>` : ""}${p.notes ? `<div>הערות: ${esc(p.notes)}</div>` : ""}</details>` : "";
   const safe = (p && p.device) || (e && e.device) || "—";
   const showDiffs = it.diffs.length && it.status !== "pending" && (it.status !== "missing" || it.e) && it.status !== "extra";
-  const fr = formRow(src);
-  return `<article class="card ${cls}">
+  const fr = formRow(src), sf = safesRow(it, src, safe);
+  return `<article class="card ${cls}${sf.done ? " done" : ""}">
     <header class="chead">
       <span class="tasktag ${src.task === "החלפה" ? "t-swap" : "t-new"}">${src.task === "החלפה" ? "⇄" : "＋"} ${esc(src.task)}</span>
-      <span class="pill">${label}</span>
+      ${sf.done ? `<span class="pill donepill">✔ בוצע</span>` : `<span class="pill">${label}</span>`}
     </header>
     <div class="site">${esc(src.site)}</div>
     <div class="chips">${baseModel ? `<span class="mchip">${esc(baseModel)}</span>` : ""}${coinUnit ? `<span class="coinchip">🪙 מכלול מטבעות בלבד</span>` : coins ? `<span class="coinchip">🪙 מטבעות</span>` : ""}<span class="meta">${esc(src.supplier)}${p && p.region ? ` · ${esc(p.region)}` : ""}</span></div>
@@ -548,7 +556,7 @@ function card(it){
     ${(p && p.ins) || (e && e.ins) ? `<div class="note-box ins"><span class="ic" aria-hidden="true">🛡️</span><span><b>ביטוח ברינקס</b></span></div>` : ""}${noteHtml(p, src.task)}
     ${tags.length ? `<div class="tags">${tags.map(t => `<span class="tag">${t}</span>`).join("")}</div>` : ""}
     ${showDiffs ? `<ul class="diffs">${it.diffs.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
-    ${fr || more ? `<footer class="cfoot">${fr}${more}</footer>` : ""}
+    ${fr || more || sf.html ? `<footer class="cfoot">${sf.html}${fr}${more}</footer>` : ""}
   </article>`;
 }
 
@@ -681,6 +689,72 @@ function scheduleText(){
   }
   return out;
 }
+/* ---------- SAFES (מלאי הכספות ברכב, Firebase safesmanager): "הותקן" מוציא את הכספת מהמלאי ---------- */
+const SAFES_CFG = { apiKey: "AIzaSyADKnPSG7zHuQn5HAu_NteM8lKK1OTZUjM", authDomain: "safesmanager.firebaseapp.com", projectId: "safesmanager",
+  storageBucket: "safesmanager.firebasestorage.app", messagingSenderId: "33764610196", appId: "1:33764610196:web:7f68e9f0b7c4e3eb62a481" };
+const FB = "https://www.gstatic.com/firebasejs/10.4.0/";
+const safes = { fs: null, db: null, ready: false, err: "", bySerial: new Map(), started: false };
+const normSerial = s => String(s || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+async function safesStart(){
+  if (safes.started) return; safes.started = true;
+  try{
+    const [{ initializeApp }, fs, { getAuth, signInAnonymously }] = await Promise.all([
+      import(FB + "firebase-app.js"), import(FB + "firebase-firestore.js"), import(FB + "firebase-auth.js")]);
+    const app = initializeApp(SAFES_CFG, "safes");
+    await signInAnonymously(getAuth(app));
+    safes.fs = fs; safes.db = fs.getFirestore(app);
+    fs.onSnapshot(fs.collection(safes.db, "safes"), snap => {
+      const m = new Map();
+      snap.forEach(d => { const x = d.data(), k = normSerial(x.serialNumber); if (!k) return;
+        if (!m.has(k)) m.set(k, []); m.get(k).push({ id: d.id, ...x }); });
+      safes.bySerial = m; safes.ready = true; safes.err = ""; render();
+    }, () => { safes.err = "אין חיבור ל-SAFES"; render(); });
+  }catch(e){ safes.err = "אין חיבור ל-SAFES"; safes.started = false; render(); }
+}
+const tsMs = t => t && t.toMillis ? t.toMillis() : t && t.seconds ? t.seconds * 1000 : 0;
+function safesLookup(serial, date){   // active safe in stock, or the dispatch that belongs to this task
+  const k = normSerial(serial); if (!k) return null;
+  const docs = safes.bySerial.get(k) || safes.bySerial.get(k.replace(/^0+/, "")) || [];
+  const active = docs.find(d => d.isArchived === false);
+  if (active) return { st: "stock", doc: active };
+  const from = toUTC(date) - 14 * 864e5;   // a dispatch from long before the task is an older visit of this safe
+  const out = docs.filter(d => d.isArchived && d.dispatchType !== "destruction" && tsMs(d.dispatchedAt) >= from).sort((a,b) => tsMs(b.dispatchedAt) - tsMs(a.dispatchedAt))[0];
+  return out ? { st: "out", doc: out } : null;
+}
+function safesRow(it, src, safeNo){
+  const serial = it.e && String(it.e.serial || "").trim();
+  if (!serial || archiveWeek) return { html: "", done: false };
+  if (!safes.ready) return { html: safes.err ? `<span class="sfchip none">${esc(safes.err)}</span>` : "", done: false };
+  const r = safesLookup(serial, it.date);
+  if (!r) return { html: `<span class="sfchip none" title="הסריאל ${esc(serial)} לא נמצא במלאי של SAFES">📦 לא במלאי SAFES</span>`, done: false };
+  if (r.st === "out"){
+    const d = tsMs(r.doc.dispatchedAt) ? new Date(tsMs(r.doc.dispatchedAt)).toLocaleDateString("he-IL", { day: "numeric", month: "numeric" }) : "";
+    return { done: true, html: `<span class="sfchip out" title="יצא מהמלאי ב-SAFES${r.doc.outgoingCustomer ? " ל" + esc(r.doc.outgoingCustomer) : ""}${r.doc.outgoingSafeNumber ? ", כספת " + esc(r.doc.outgoingSafeNumber) : ""}">📦 יצא מ-SAFES ${esc(d)}</span>`
+      + (r.doc.dispatchedFrom === "lz" ? `<button type="button" class="sfundo" data-id="${esc(r.doc.id)}">בטל</button>` : "") };
+  }
+  return { done: false, html: `<button type="button" class="sfdone" data-id="${esc(r.doc.id)}" data-site="${esc(src.site)}" data-safe="${esc(safeNo === "—" ? "" : safeNo)}">✔ הותקן · הוצא מ-SAFES</button>` };
+}
+async function safesDispatch(b){
+  if (!b.dataset.armed){ b.dataset.armed = "1"; const was = b.textContent; b.textContent = "לחץ שוב לאישור";
+    setTimeout(() => { if (b.isConnected && b.dataset.armed){ delete b.dataset.armed; b.textContent = was; } }, 4000); return; }
+  const doc = [...safes.bySerial.values()].flat().find(d => d.id === b.dataset.id);
+  if (doc && (doc.safeType === "SDM-100" || doc.safeType === "SDM-500") && !doc.hasKnockLock){
+    toast("אין להוציא כספת מדגם זה בלי מנעול נקישות. סמן אותו קודם ב-SAFES."); delete b.dataset.armed; b.textContent = "✔ הותקן · הוצא מ-SAFES"; return; }
+  b.disabled = true; b.textContent = "מעדכן…";
+  try{
+    const fs = safes.fs;
+    await fs.updateDoc(fs.doc(safes.db, "safes", b.dataset.id), { isArchived: true, dispatchedAt: fs.serverTimestamp(),
+      dispatchType: "customer", outgoingCustomer: b.dataset.site, outgoingSafeNumber: b.dataset.safe, dispatchedFrom: "lz" });
+    toast("הכספת יצאה מהמלאי ב-SAFES");
+  }catch(e){ b.disabled = false; delete b.dataset.armed; b.textContent = "✔ הותקן · הוצא מ-SAFES"; toast("לא הצלחתי לעדכן את SAFES. נסה שוב."); }
+}
+async function safesUndo(b){
+  b.disabled = true;
+  try{ const fs = safes.fs; await fs.updateDoc(fs.doc(safes.db, "safes", b.dataset.id), { isArchived: false, dispatchedAt: null, dispatchedFrom: null }); toast("הכספת חזרה למלאי ב-SAFES"); }
+  catch(e){ b.disabled = false; toast("לא הצלחתי לעדכן את SAFES. נסה שוב."); }
+}
+document.addEventListener("click", e => { const d = e.target.closest(".sfdone"); if (d) return safesDispatch(d); const u = e.target.closest(".sfundo"); if (u) safesUndo(u); });
+
 function toast(msg){ const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2200); }
 $("copyBtn").onclick = () => {
   const text = scheduleText();
@@ -771,7 +845,7 @@ async function load(){
     for (const k in mailFlags) delete mailFlags[k];
     for (const k in formFlags) delete formFlags[k];
     state.week = null; boot(); state.sample = false;
-    loadWeeks(); eilatPopup();
+    loadWeeks(); eilatPopup(); safesStart();
   }catch(e){ msg.textContent = "אין חיבור כרגע. נסה לרענן בעוד רגע."; }
 }
 function showLogin(err){
