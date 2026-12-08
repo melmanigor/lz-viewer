@@ -221,6 +221,29 @@ body.out .intake,body.out #pubBar,body.out #archive,body.out #arcBar{display:non
 .arc-weeks button{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:5px 10px;cursor:pointer}
 .arc-weeks button small{color:var(--muted)}
 
+/* ---- search (v1.51) ---- */
+.srch{position:sticky;top:0;z-index:20;background:var(--bg,var(--surface));padding:6px 0}
+.srch .box{display:flex;gap:8px;align-items:center;background:var(--surface);border:2px solid var(--accent);border-radius:12px;padding:4px 6px 4px 10px}
+.srch input{flex:1;min-width:0;font:inherit;font-size:1rem;border:0;background:transparent;color:var(--ink);padding:8px 4px;outline:none}
+.srch input::-webkit-search-cancel-button{display:none}
+.sr .m i{font-style:normal;white-space:nowrap}
+.srch .x{border:0;background:none;color:var(--muted);font-size:1.2rem;cursor:pointer;padding:4px 8px}
+.sres{margin-top:6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;max-height:60vh;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.sres .empty{padding:12px}
+.sr{display:flex;gap:10px;align-items:center;justify-content:space-between;width:100%;text-align:start;font:inherit;color:var(--ink);background:none;border:0;border-bottom:1px solid var(--line);padding:10px 12px;cursor:pointer}
+.sr:last-child{border-bottom:0}
+.sr:hover,.sr:focus{background:var(--accent-soft)}
+.sr .a{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sr .a b{overflow:hidden;text-overflow:ellipsis}
+.sr .m{font-size:.82rem;color:var(--muted);font-family:var(--f-mono)}
+.sr .m mark{background:#fde68a;color:#000;border-radius:3px}
+.sr .d{flex:none;text-align:end;font-size:.82rem;color:var(--muted)}
+.sr .d b{display:block;color:var(--ink);font-size:.9rem}
+.sr .arc{font-size:.72rem;border:1px solid var(--line);border-radius:6px;padding:0 5px}
+.sres h4{margin:0;padding:8px 12px 4px;font-size:.8rem;color:var(--muted);font-weight:600}
+.card.hit{outline:4px solid #f59e0b;outline-offset:2px;transition:outline-color .6s}
+body.out .srch{display:none!important}
+
 /* ---- polish layer ---- */
 body.out #eilat,body.out #eilatModal,body.out #stockwarn,body.out #stockModal,body.out #addModal,body.out #pubBar,body.out #arcBar,body.out .intake{display:none!important}
 .modal-bg{position:fixed;inset:0;background:rgba(10,20,18,.55);display:grid;place-items:center;padding:16px;z-index:50}
@@ -293,6 +316,10 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="reload" type="button">רענן</button><button class="btn" id="logout" type="button">יציאה</button><button class="btn" id="copyBtn" type="button">העתק לוז כטקסט</button><button class="btn" id="upBtn" type="button" hidden aria-expanded="false">העלאה ידנית</button><button class="btn" id="usersBtn" type="button" hidden>משתמשים</button></div>
   </header>
 
+  <div class="srch" id="srch" role="search">
+    <div class="box"><span aria-hidden="true">🔍</span><input id="sq" type="search" enterkeyhint="search" autocomplete="off" placeholder="חיפוש: שם לקוח / אתר, מספר כספת או סריאל" aria-label="חיפוש לפי שם לקוח, מספר כספת או סריאל"><button class="x" id="sx" type="button" aria-label="נקה חיפוש" hidden>✕</button></div>
+    <div class="sres" id="sres" hidden></div>
+  </div>
   <div class="banner" id="vmsg" hidden></div>
   <form class="panel" id="login" hidden autocomplete="on">
     <h2>כניסה</h2>
@@ -343,12 +370,11 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
   </section>
   <section class="panel" id="archive">
     <h2>ארכיון שבועות</h2>
-    <form class="arc-search" id="arcForm"><input id="arcQ" type="search" placeholder="חיפוש לפי שם אתר, מספר כספת או סריאל" aria-label="חיפוש בארכיון"><button class="btn primary" type="submit">חפש</button></form>
-    <div class="arc-res" id="arcRes"></div>
+    <p class="note" style="margin:0">לחיפוש לפי לקוח, מספר כספת או סריאל, השתמש בשורת החיפוש למעלה. היא מחפשת גם בארכיון.</p>
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.50 · 08/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.51 · 08/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -570,7 +596,7 @@ function card(it){
   const safe = (p && p.device) || (e && e.device) || "—";
   const showDiffs = it.diffs.length && it.status !== "pending" && (it.status !== "missing" || it.e) && it.status !== "extra";
   const fr = formRow(src), sf = safesRow(it, src, safe);
-  return `<article class="card ${cls}${sf.done ? " done" : ""}">
+  return `<article class="card ${cls}${sf.done ? " done" : ""}" data-k="${esc(itemKey(it.date, safe, src.site))}">
     <header class="chead">
       <span class="tasktag ${src.task === "החלפה" ? "t-swap" : "t-new"}">${src.task === "החלפה" ? "⇄" : "＋"} ${esc(src.task)}</span>
       ${sf.done ? `<span class="pill donepill">✔ בוצע</span>` : `<span class="pill">${label}</span>`}
@@ -1129,7 +1155,7 @@ function updateFormsSum(){
   el.innerHTML = `<span>🖨 טפסי סיור:</span><span class="fs sent">נשלחו ${sent}</span>${miss ? `<span class="fs missing">חסרים ${miss}</span>` : ""}<small>עודכן ${esc(f.updated || "")}</small>`;
 }
 const _render = render;
-render = function(){ _render(); updateMail(); applyDay(); updateFormsSum(); loadFormFlag(state.week); };
+render = function(){ _render(); updateMail(); applyDay(); updateFormsSum(); loadFormFlag(state.week); if (typeof markHit === "function") markHit(); };
 $("reload").onclick = () => { if (dirty && !confirmDiscard()) return; load(); };
 
 /* ---------- manual upload: Excel and/or the pasted Brinks table, then publish for both of you ---------- */
@@ -1242,19 +1268,83 @@ $("eilatModal").addEventListener("click", e => { if (e.target.id === "eilatModal
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("eilatModal").hidden = true; });
 $("arcBack").onclick = () => { pickedDay = null; load(); };
 $("upBtn").onclick = () => { const i = document.querySelector(".intake"); i.hidden = !i.hidden; $("upBtn").setAttribute("aria-expanded", String(!i.hidden)); if (!i.hidden) i.scrollIntoView({ behavior: "smooth", block: "nearest" }); };
-$("arcForm").addEventListener("submit", async ev => {
-  ev.preventDefault();
-  const q = $("arcQ").value.trim(), box = $("arcRes");
-  if (q.length < 2){ box.innerHTML = `<div class="empty">כתוב לפחות 2 תווים</div>`; return; }
-  box.innerHTML = `<div class="empty">מחפש…</div>`;
-  try{
-    const rows = await rpc("lz_search", { p_token: getToken(), p_q: q }) || [];
-    box.innerHTML = rows.length ? `<table><thead><tr><th>תאריך</th><th>אתר</th><th>משימה</th><th>כספת</th><th>סריאל</th><th></th></tr></thead><tbody>${
-      rows.map(r => { const it = r.item || {}; return `<tr><td class="mono">${esc(it.date ? dm(it.date) : "")}</td><td>${esc(it.site)}</td><td>${esc(it.task)}</td><td class="mono">${esc(it.device || "—")}</td><td class="mono">${esc(it.serial || "—")}</td><td><button class="btn" type="button" data-w="${r.week_start}">לשבוע</button></td></tr>`; }).join("")}</tbody></table>`
-      : `<div class="empty">לא נמצא בארכיון.</div>`;
-    box.querySelectorAll("button[data-w]").forEach(b => b.onclick = () => openWeek(b.dataset.w));
-  }catch{ box.innerHTML = `<div class="empty">אין חיבור כרגע. נסה שוב.</div>`; }
-});
+/* ---------- search (v1.51): customer/site, safe number or serial, in the loaded weeks (this + next) and in the archive ---------- */
+const itemKey = (date, safe, site) => `${date}|${devNo(safe === "—" ? "" : safe) || clean(site)}`;
+const fold = v => clean(v).toLowerCase().replace(/[׳'"״`.\-_/]/g, "");
+function srchMatch(x, q){   // x: {site, device, serial}; returns which field matched, or ""
+  const fq = fold(q), dq = devNo(q), sq = normSerial(q);
+  if (fq && fold(x.site).includes(fq)) return "site";
+  if (dq.length >= 2 && dq === q.replace(/\s/g, "") && devNo(x.device).includes(dq)) return "device";
+  if (sq.length >= 3 && normSerial(x.serial).includes(sq)) return "serial";
+  return "";
+}
+function srchLocal(q){
+  return buildItems().filter(it => KEEP.has(itemTask(it))).map(it => { const p = it.p, e = it.e, src = p || e;
+    return { date: it.date, site: src.site, task: src.task, device: (p && p.device) || (e && e.device) || "", serial: (e && e.serial) || "", local: true }; })
+    .filter(x => (x.hit = srchMatch(x, q)));
+}
+let srchSeq = 0, srchT = 0;
+function hl(v, q, on){ v = String(v || ""); if (!on || !v) return esc(v || "—");
+  const fq = fold(q); const i = v.toLowerCase().indexOf(q.trim().toLowerCase());
+  return i < 0 || !fq ? esc(v) : esc(v.slice(0, i)) + "<mark>" + esc(v.slice(i, i + q.trim().length)) + "</mark>" + esc(v.slice(i + q.trim().length)); }
+function srchRow(x, q){
+  const w = weekOf(x.date), t = todayYmd();
+  return `<button type="button" class="sr" data-date="${esc(x.date)}" data-k="${esc(itemKey(x.date, x.device, x.site))}" data-local="${x.local ? 1 : ""}" data-w="${esc(x.week || w)}">
+    <span class="a"><b>${hl(x.site, q, x.hit === "site")}</b><span class="m"><i>${esc(x.task)}</i> · <i>כספת ${hl(x.device, q, x.hit === "device")}</i> · <i>סריאל ${hl(x.serial, q, x.hit === "serial")}</i></span></span>
+    <span class="d"><b>${DAYS[toUTC(x.date).getUTCDay()]} ${dm(x.date)}</b>${x.date === t ? "היום" : x.local ? "" : `<span class="arc">ארכיון</span>`}</span></button>`;
+}
+function srchShow(q, local, arc){
+  const box = $("sres"), seen = new Set(local.map(x => itemKey(x.date, x.device, x.site)));
+  const loaded = archiveWeek ? new Set() : new Set(buildItems().map(it => weekOf(it.date)));   // archive hit in a week we already show: open it here, not from the archive
+  const more = (arc || []).filter(x => !seen.has(itemKey(x.date, x.device, x.site))).map(x => loaded.has(weekOf(x.date)) ? { ...x, local: true } : x);
+  const all = local.concat(more).sort((a, b) => b.date.localeCompare(a.date));
+  const t = todayYmd(), up = all.filter(x => x.date >= t).reverse(), past = all.filter(x => x.date < t);
+  box.innerHTML = !all.length ? `<div class="empty">${arc ? "לא נמצאו משימות" : "מחפש…"}</div>`
+    : (up.length ? `<h4>קרוב (${up.length})</h4>` + up.map(x => srchRow(x, q)).join("") : "")
+    + (past.length ? `<h4>עבר (${past.length})</h4>` + past.slice(0, 60).map(x => srchRow(x, q)).join("") : "")
+    + (arc ? "" : `<div class="empty">מחפש גם בארכיון…</div>`);
+  box.hidden = false;
+  box.querySelectorAll(".sr").forEach(b => b.onclick = () => srchGo(b));
+}
+function srchRun(){
+  const q = $("sq").value.trim(), box = $("sres"), my = ++srchSeq;
+  $("sx").hidden = !q;
+  if (q.length < 2){ box.hidden = true; box.innerHTML = ""; return; }
+  const local = srchLocal(q);
+  srchShow(q, local, null);
+  clearTimeout(srchT);
+  srchT = setTimeout(async () => {
+    let arc = [];
+    try{ const rows = await rpc("lz_search", { p_token: getToken(), p_q: q }) || [];
+      arc = rows.map(r => ({ ...(r.item || {}), week: r.week_start })).filter(x => x.date && KEEP.has(normTask(x.task))).map(x => ({ ...x, task: normTask(x.task), hit: srchMatch(x, q) || "site" })); }
+    catch{}
+    if (my === srchSeq) srchShow(q, local, arc);
+  }, 350);
+}
+async function srchGo(b){
+  const date = b.dataset.date, k = b.dataset.k;
+  $("sres").hidden = true; $("sq").blur();
+  if (!b.dataset.local){ await openWeek(b.dataset.w); }
+  else if (weekOf(date) !== state.week){ state.week = weekOf(date); }
+  pickedDay = date; render();
+  srchHit = { k, until: Date.now() + 5000 }; clearTimeout(srchHit.t);
+  const c = markHit();
+  if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); else window.scrollTo({ top: 0, behavior: "smooth" });
+  setTimeout(markHit, 5100);
+}
+let srchHit = null;
+function markHit(){   // the found card keeps its frame for a few seconds, also when the board re-renders
+  if (!srchHit) return null;
+  const on = Date.now() < srchHit.until, c = [...document.querySelectorAll("#board .card")].find(el => el.dataset.k === srchHit.k);
+  if (c) c.classList.toggle("hit", on);
+  if (!on) srchHit = null;
+  return c;
+}
+$("sq").addEventListener("input", srchRun);
+$("sq").addEventListener("focus", () => { if ($("sq").value.trim().length >= 2) $("sres").hidden = false; });
+$("sq").addEventListener("keydown", e => { if (e.key === "Escape"){ $("sq").value = ""; srchRun(); } if (e.key === "Enter"){ const f = $("sres").querySelector(".sr"); if (f){ e.preventDefault(); srchGo(f); } } });
+$("sx").onclick = () => { $("sq").value = ""; srchRun(); $("sq").focus(); };
+document.addEventListener("click", e => { if (!$("srch").contains(e.target)) $("sres").hidden = true; });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !dirty && !archiveWeek) load(); });
 load();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
