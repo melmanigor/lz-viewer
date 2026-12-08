@@ -484,7 +484,7 @@ function parsePlan(aoa){
 }
 /* Postponed task (איגור, 8/12/2026, "יש חסד עמנואל"): the Excel keeps a row per try ("נדחה ליום שני", "נדחה מיום ראשון"...)
    with the same safe number. Only the latest try is the real task, the older rows are dropped. */
-const POSTPONED = /נדחה|נדחתה/;
+const POSTPONED = /נדח[התו]|הועבר|מיום\s*(ראשון|שני|שלישי|רביעי|חמישי|שישי)|מתאריך/;   // נדחה, נדחתה, "החלפה מיום שני", הועבר...
 function dropPostponed(rows){
   const last = new Map();
   for (const p of rows){ const k = devNo(p.device); if (!k || !POSTPONED.test(p.site)) continue;

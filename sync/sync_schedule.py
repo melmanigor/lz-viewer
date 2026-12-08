@@ -559,7 +559,7 @@ def parse_plan(rows):
     return drop_postponed([r for r in out if r["task"] in GAPS_TASKS])   # רק התקנה והחלפה. הזזה, פירוק וכל השאר לא נכנסים בכלל
 
 
-POSTPONED = re.compile(r"נדחה|נדחתה")
+POSTPONED = re.compile(r"נדח[התו]|הועבר|מיום\s*(ראשון|שני|שלישי|רביעי|חמישי|שישי)|מתאריך")  # נדחה, "החלפה מיום שני"...
 
 
 def drop_postponed(rows):
