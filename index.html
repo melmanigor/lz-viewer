@@ -374,7 +374,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.51 · 08/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.52 · 08/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -973,7 +973,7 @@ async function load(){
     for (const k in mailFlags) delete mailFlags[k];
     for (const k in formFlags) delete formFlags[k];
     state.week = null; boot(); state.sample = false;
-    loadWeeks(); eilatPopup(); safesStart();
+    loadWeeks(); eilatPopup(); safesStart(); fillFromArchive();
   }catch(e){ msg.textContent = "אין חיבור כרגע. נסה לרענן בעוד רגע."; }
 }
 function showLogin(err){
@@ -1225,7 +1225,7 @@ function archiveItems(){
 $("pubBtn").onclick = async () => {
   const b = $("pubBtn"), token = getToken(); b.disabled = true; b.textContent = "מפרסם…";
   try{
-    const email = state.email.map(({ order, ...r }) => r);
+    const email = state.email.filter(e => !e.arc).map(({ order, arc, ...r }) => r);
     const source = { ...SOURCE, planName: state.planName, emailName: state.imgName, manual: new Date().toISOString() };
     delete source.banner;
     await rpc("lz_put", { p_token: token, p_data: { plan: state.planRaw, email, source } });
@@ -1243,6 +1243,30 @@ $("pubBtn").onclick = async () => {
 };
 
 /* ---------- weeks archive: browse past weeks, search by site, safe number or serial ---------- */
+const hasSerial = r => String((r && r.serial) || "").trim() !== "";
+function arcEmail(d, w){   // the serial rows of an archived week; if its email part has no serials, take them from the archived items
+  if (!d) return [];
+  const end = w && addDays(w, 7), inW = x => !w || (x && x >= w && x < end);
+  const email = (d.email || []).filter(e => inW(e.date));
+  if (email.some(hasSerial)) return email;
+  const items = (d.items || []).filter(x => inW(x.date) && hasSerial(x)).map(x => ({ date: x.date, site: x.site, device: x.device, model: x.model, task: x.task, serial: x.serial }));
+  return items.length ? items : email;
+}
+async function fillFromArchive(){   // v1.52: past weeks in the live data have only the Excel rows; bring their serials from the archive
+  const em = state.email, have = new Set(em.map(e => weekOf(e.date)));
+  const need = [...new Set(state.plan.map(p => weekOf(p.date)))].filter(w => !have.has(w));
+  let added = 0;
+  for (const w of need){
+    let res = null;
+    try{ res = await rpc("lz_week_get", { p_token: getToken(), p_week: w }); }catch{}
+    if (archiveWeek || state.email !== em) return;   // the user moved on (reload / opened an archive week)
+    for (const r of arcEmail(res && res.data, w)){
+      const task = normTask(r.task); if (!KEEP.has(task)) continue;
+      em.push({ ...r, task, order: 5e5 + em.length, arc: true }); added++;
+    }
+  }
+  if (added) render();
+}
 async function loadWeeks(){
   try{
     const rows = await rpc("lz_weeks_list", { p_token: getToken() }) || [];
@@ -1256,7 +1280,7 @@ async function openWeek(w){
   try{
     const res = await rpc("lz_week_get", { p_token: getToken(), p_week: w });
     if (!res) { toast("השבוע לא נמצא"); return; }
-    SAMPLE_PLAN = res.data.plan || []; SAMPLE_EMAIL = res.data.email || []; SOURCE = res.data.source || {};
+    SAMPLE_PLAN = res.data.plan || []; SAMPLE_EMAIL = arcEmail(res.data); SOURCE = res.data.source || {};
     archiveWeek = w; dirty = false; $("pubBar").hidden = true; document.querySelector(".intake").hidden = true; $("upBtn").hidden = true; $("upBtn").setAttribute("aria-expanded","false");
     $("arcMsg").textContent = `מציג מהארכיון: שבוע ${dm(w)}–${dm(addDays(w,6))}`; $("arcBar").hidden = false;
     pickedDay = "week"; state.week = w; boot(); state.sample = false;
