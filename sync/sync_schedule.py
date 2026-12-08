@@ -1189,7 +1189,7 @@ def main():
                     log(f"   - {e['date'][8:]}/{e['date'][5:7]} {e['site']} | serial {e['serial']}")
                 if args.auto:
                     notify(f"{len(miss)} כספות השבוע לא במלאי SAFES" if len(miss) > 1 else "כספת השבוע לא במלאי SAFES",
-                           "לקלוט מחדש ב-SAFES: " + ", ".join(f"{e['serial']} ({e['site']})" for e in miss[:3]))
+                           "להוסיף ל-SAFES מהלוז: " + ", ".join(f"{e['serial']} ({e['site']})" for e in miss[:3]))
             else:
                 log("✓ SAFES: all safes of this week are in stock")
 

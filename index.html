@@ -34,6 +34,13 @@
 .sfchip.none{background:#f1f5f9;color:#64748b}
 .sfdone{font:inherit;font-size:.85rem;font-weight:800;border:0;background:#0f766e;color:#fff;border-radius:999px;padding:5px 14px;cursor:pointer}
 .sfdone[data-armed]{background:#b45309}
+.sfadd{font:inherit;font-size:.85rem;font-weight:800;border:0;background:#1d4ed8;color:#fff;border-radius:999px;padding:5px 14px;cursor:pointer}
+.stockwarn .sfadd,#skL .sfadd{font-size:.78rem;padding:2px 10px;margin-inline-start:6px}
+.addform{text-align:start;display:grid;gap:10px;margin:0 0 16px}
+.addform label{display:grid;gap:4px;font-weight:700}
+.addform .chk{display:flex;gap:8px;align-items:center}
+.addform select{font:inherit;padding:8px;border-radius:10px;border:1px solid #cbd5e1}
+.addbtns{display:flex;gap:8px}
 .sfundo{font:inherit;font-size:.75rem;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;opacity:.7;padding:0}
 .card.done{opacity:.8}
 .pill.donepill{background:#059669;color:#fff}
@@ -215,7 +222,7 @@ body.out .intake,body.out #pubBar,body.out #archive,body.out #arcBar{display:non
 .arc-weeks button small{color:var(--muted)}
 
 /* ---- polish layer ---- */
-body.out #eilat,body.out #eilatModal,body.out #stockwarn,body.out #stockModal,body.out #pubBar,body.out #arcBar,body.out .intake{display:none!important}
+body.out #eilat,body.out #eilatModal,body.out #stockwarn,body.out #stockModal,body.out #addModal,body.out #pubBar,body.out #arcBar,body.out .intake{display:none!important}
 .modal-bg{position:fixed;inset:0;background:rgba(10,20,18,.55);display:grid;place-items:center;padding:16px;z-index:50}
 .modal{background:var(--surface);color:var(--ink);border-radius:20px;padding:24px 22px;max-width:420px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.3);border-top:6px solid #e0a100;text-align:center}
 .modal-ic{font-size:2.4rem;line-height:1}
@@ -341,7 +348,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.47 · 07/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.48 · 08/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -361,6 +368,11 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
 <div class="modal-bg" id="stockModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="skT">
   <div class="modal-ic" aria-hidden="true">📦</div><h2 id="skT"></h2><p id="skP"></p><ul id="skL"></ul>
   <button class="btn primary" id="skOk" type="button">הבנתי</button></div></div>
+<div class="modal-bg" id="addModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="adT">
+  <div class="modal-ic" aria-hidden="true">📦</div><h2 id="adT">להוסיף את הכספת למלאי SAFES?</h2><p id="adP"></p>
+  <div class="addform"><label>סוג כספת<select id="adType"><option value="">בחר סוג…</option><option>SDM-100</option><option>SDM-500</option><option>SUMMIT</option><option>CD-SMALL (CDS)</option><option>CD-5</option><option>CD-7</option><option>XL</option></select></label>
+  <label class="chk" id="adKnockW"><input type="checkbox" id="adKnock"> מנעול נקישות מותקן</label></div>
+  <div class="addbtns"><button class="btn primary" id="adOk" type="button">הוסף למלאי</button><button class="btn" id="adNo" type="button">ביטול</button></div></div></div>
 <div class="modal-bg" id="eilatModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="emT">
   <div class="modal-ic" aria-hidden="true">🔔</div><h2 id="emT"></h2><ul id="emL"></ul>
   <button class="btn primary" id="emOk" type="button">הבנתי</button></div></div>
@@ -731,7 +743,7 @@ function safesRow(it, src, safeNo){
   if (!serial || archiveWeek) return { html: "", done: false };
   if (!safes.ready) return { html: safes.err ? `<span class="sfchip none">${esc(safes.err)}</span>` : "", done: false };
   const r = safesLookup(serial, it.date);
-  if (!r) return { html: `<span class="sfchip none" title="הסריאל ${esc(serial)} לא נמצא במלאי של SAFES">📦 לא במלאי SAFES</span>`, done: false };
+  if (!r) return { html: `<span class="sfchip none" title="הסריאל ${esc(serial)} לא נמצא במלאי של SAFES">📦 לא במלאי SAFES</span>${addBtn(serial, src.model, src.site, safeNo)}`, done: false };
   if (r.st === "out"){
     const d = tsMs(r.doc.dispatchedAt) ? new Date(tsMs(r.doc.dispatchedAt)).toLocaleDateString("he-IL", { day: "numeric", month: "numeric" }) : "";
     return { done: true, html: `<span class="sfchip out" title="יצא מהמלאי ב-SAFES${r.doc.outgoingCustomer ? " ל" + esc(r.doc.outgoingCustomer) : ""}${r.doc.outgoingSafeNumber ? ", כספת " + esc(r.doc.outgoingSafeNumber) : ""}">📦 יצא מ-SAFES ${esc(d)}</span>`
@@ -758,6 +770,43 @@ async function safesUndo(b){
   try{ const fs = safes.fs; await fs.updateDoc(fs.doc(safes.db, "safes", b.dataset.id), { isArchived: false, dispatchedAt: null, dispatchedFrom: null }); toast("הכספת חזרה למלאי ב-SAFES"); }
   catch(e){ b.disabled = false; toast("לא הצלחתי לעדכן את SAFES. נסה שוב."); }
 }
+/* Add to SAFES (איגור, 8/12/2026): a schedule safe whose serial is not in SAFES stock is received into stock
+   after confirmation, like the "קליטה" form of SAFES (new doc, isArchived:false). New or refurbished does not matter:
+   originStatus is "returned" when SAFES knows the serial from an earlier customer, else "new". */
+const SAFE_TYPES = [[/SDM\W*100/i, "SDM-100"], [/SDM\W*500/i, "SDM-500"], [/SUMMIT/i, "SUMMIT"], [/CD\W*S|CD\W*SMALL/i, "CD-SMALL (CDS)"],
+  [/CD\W*5/i, "CD-5"], [/CD\W*7/i, "CD-7"], [/\bXL\b/i, "XL"]];
+const safeTypeOf = m => (SAFE_TYPES.find(([re]) => re.test(String(m || ""))) || [, ""])[1];
+const addBtn = (serial, model, site, safeNo) => `<button type="button" class="sfadd" data-serial="${esc(serial)}" data-model="${esc(model || "")}" data-site="${esc(site || "")}" data-safe="${esc(safeNo === "—" ? "" : safeNo || "")}">＋ הוסף למלאי SAFES</button>`;
+let addCur = null;
+const isSdm = t => t === "SDM-100" || t === "SDM-500";
+function safesAddOpen(b){
+  if (!safes.ready) return toast("אין חיבור ל-SAFES");
+  addCur = { serial: b.dataset.serial, site: b.dataset.site, safe: b.dataset.safe };
+  $("adP").innerHTML = `סריאל <b class="mono">${esc(addCur.serial)}</b><br>${esc(addCur.site)}${addCur.safe ? " · כספת " + esc(addCur.safe) : ""}`;
+  $("adType").value = safeTypeOf(b.dataset.model); $("adKnock").checked = false;
+  $("adKnockW").hidden = !isSdm($("adType").value); $("adOk").disabled = false; $("adOk").textContent = "הוסף למלאי";
+  $("stockModal").hidden = true; $("addModal").hidden = false; $("adOk").focus();
+}
+$("adType").onchange = () => { $("adKnockW").hidden = !isSdm($("adType").value); };
+$("adNo").onclick = () => { $("addModal").hidden = true; addCur = null; };
+$("addModal").addEventListener("click", e => { if (e.target.id === "addModal") $("adNo").onclick(); });
+$("adOk").onclick = async () => {
+  if (!addCur) return;
+  const safeType = $("adType").value; if (!safeType) return toast("בחר סוג כספת");
+  const k = normSerial(addCur.serial), docs = safes.bySerial.get(k) || safes.bySerial.get(k.replace(/^0+/, "")) || [];
+  if (docs.some(d => d.isArchived === false)){ $("addModal").hidden = true; return toast("הכספת כבר במלאי SAFES"); }
+  const prev = docs.filter(d => d.isArchived && d.dispatchType !== "destruction").sort((a,b) => tsMs(b.dispatchedAt) - tsMs(a.dispatchedAt))[0];
+  const knock = isSdm(safeType) ? ($("adKnock").checked ? "installed" : "pending") : "none";
+  $("adOk").disabled = true; $("adOk").textContent = "מוסיף…";
+  try{
+    const fs = safes.fs;
+    await fs.addDoc(fs.collection(safes.db, "safes"), { serialNumber: addCur.serial.trim(), safeType,
+      originStatus: prev ? "returned" : "new", customerName: prev ? prev.outgoingCustomer || "" : "", safeNumber: prev ? prev.outgoingSafeNumber || "" : "",
+      safeConditionNotes: "נקלט מהלוז", hasIturan: false, ituranStatus: "none", hasKnockLock: knock === "installed", knockLockStatus: knock,
+      incomingImageUrl: null, isArchived: false, timestamp: fs.serverTimestamp(), addedFrom: "lz" });
+    $("addModal").hidden = true; addCur = null; toast("הכספת נוספה למלאי SAFES");
+  }catch(e){ $("adOk").disabled = false; $("adOk").textContent = "הוסף למלאי"; toast("לא הצלחתי להוסיף ל-SAFES. נסה שוב."); }
+};
 /* Sunday stock check (איגור, 7/12/2026): a safe of this week whose serial is not in SAFES stock
    (e.g. still recorded as out to an earlier customer) must be entered again in SAFES. New or refurbished does not matter. */
 let stockPopupDone = false, stockSig = "";
@@ -767,8 +816,9 @@ function stockMissing(){
   return buildItems().filter(it => it.e && KEEP.has(itemTask(it)) && weekOf(it.date) === w && it.date >= t
     && String(it.e.serial || "").trim() && !coinOnly(it.p, it.e) && !safesLookup(it.e.serial, it.date));
 }
-const stockLi = it => `<li>יום ${DAYS[toUTC(it.date).getUTCDay()]} ${dm(it.date)}: ${esc((it.p || it.e).site)} · סריאל <b class="mono">${esc(it.e.serial)}</b></li>`;
-const STOCK_HOWTO = "הסריאל לא נמצא במלאי של SAFES (או שהוא עדיין רשום כיצא ללקוח קודם). צריך לקלוט את הכספת מחדש ב-SAFES לפני היציאה.";
+const stockLi = it => { const src = it.p || it.e, safe = (it.p && it.p.device) || (it.e && it.e.device) || "";
+  return `<li>יום ${DAYS[toUTC(it.date).getUTCDay()]} ${dm(it.date)}: ${esc(src.site)} · סריאל <b class="mono">${esc(it.e.serial)}</b>${addBtn(it.e.serial, (it.p && it.p.model) || it.e.model, src.site, safe)}</li>`; };
+const STOCK_HOWTO = "הסריאל לא נמצא במלאי של SAFES (או שהוא עדיין רשום כיצא ללקוח קודם). לחץ \"הוסף למלאי SAFES\" ליד הכספת כדי לקלוט אותה למלאי.";
 function stockBanner(){
   const el = $("stockwarn"); if (!el) return;
   const hits = state.week === weekOf(todayYmd()) ? stockMissing() : [];
@@ -791,8 +841,8 @@ function stockPopup(){   // Sunday only, once per app opening, after login
 }
 $("skOk").onclick = () => { $("stockModal").hidden = true; if (stockSig) store.set("stockSeen", stockSig); };
 $("stockModal").addEventListener("click", e => { if (e.target.id === "stockModal") $("stockModal").hidden = true; });
-document.addEventListener("keydown", e => { if (e.key === "Escape") $("stockModal").hidden = true; });
-document.addEventListener("click", e => { const d = e.target.closest(".sfdone"); if (d) return safesDispatch(d); const u = e.target.closest(".sfundo"); if (u) safesUndo(u); });
+document.addEventListener("keydown", e => { if (e.key === "Escape"){ $("stockModal").hidden = true; $("addModal").hidden = true; } });
+document.addEventListener("click", e => { const a = e.target.closest(".sfadd"); if (a) return safesAddOpen(a); const d = e.target.closest(".sfdone"); if (d) return safesDispatch(d); const u = e.target.closest(".sfundo"); if (u) safesUndo(u); });
 
 function toast(msg){ const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2200); }
 $("copyBtn").onclick = () => {
