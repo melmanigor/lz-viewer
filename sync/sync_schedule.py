@@ -556,7 +556,22 @@ def parse_plan(rows):
             continue
         out.append({"date": cur, "site": site, "device": clean(g(c_dev)), "model": clean(g(c_model)), "task": norm_task(g(c_task)),
                     "address": clean(g(c_addr)), "region": clean(g(c_region))})
-    return [r for r in out if r["task"] in GAPS_TASKS]   # רק התקנה והחלפה. הזזה, פירוק וכל השאר לא נכנסים בכלל
+    return drop_postponed([r for r in out if r["task"] in GAPS_TASKS])   # רק התקנה והחלפה. הזזה, פירוק וכל השאר לא נכנסים בכלל
+
+
+POSTPONED = re.compile(r"נדחה|נדחתה")
+
+
+def drop_postponed(rows):
+    """משימה שנדחתה (כמו בדף): באקסל יש שורה לכל ניסיון עם אותו מספר כספת. רק האחרונה אמיתית."""
+    last = {}
+    for p in rows:
+        k = dev_no(p["device"])
+        if k and POSTPONED.search(p["site"]) and (k not in last or p["date"] >= last[k]["date"]):
+            last[k] = p
+    days = lambda a, b: abs((dt.date.fromisoformat(a) - dt.date.fromisoformat(b)).days)
+    return [p for p in rows if dev_no(p["device"]) not in last or p is last[dev_no(p["device"])]
+            or days(p["date"], last[dev_no(p["device"])]["date"]) > 21]
 
 
 def site_sim(a, b):
@@ -575,7 +590,8 @@ def match_pairs(plan_rows, email_rows):
     for e in email_rows:
         dn, pi = dev_no(e.get("device")), -1
         if dn:
-            cands = [i for i, p in enumerate(plan) if i not in used and dev_no(p["device"]) == dn and days_apart(p["date"], e["date"]) <= 7]
+            cands = [i for i, p in enumerate(plan) if i not in used and dev_no(p["device"]) == dn
+                     and days_apart(p["date"], e["date"]) <= (21 if POSTPONED.search(p["site"]) else 7)]
             cands.sort(key=lambda i: days_apart(plan[i]["date"], e["date"]))
             pi = cands[0] if cands else -1
         if pi < 0:
@@ -604,7 +620,7 @@ def find_gaps(plan_rows, email_rows):
         if p["task"] not in GAPS_TASKS:
             continue
         dev_diff = bool(dn and dev_no(p["device"]) and dev_no(p["device"]) != dn)
-        day_diff = p["date"] != e["date"]
+        day_diff = p["date"] != e["date"] and not POSTPONED.search(p["site"])
         no_dev = bool(not dn and dev_no(p["device"]))   # חסר בטבלת הסריאלים: מושלם מהאקסל, אבל מדווח
         if dev_diff or day_diff or no_dev:
             gaps.append({"plan": p, "email": e, "dev": dev_diff, "day": day_diff, "nodev": no_dev})
