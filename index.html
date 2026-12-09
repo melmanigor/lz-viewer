@@ -74,7 +74,7 @@ img,table{max-width:100%}
   --accent:#4fc0a8; --accent-soft:#17332d;
   --ok:#5cc98a; --ok-soft:#173023; --warn:#f0a94a; --warn-soft:#352812; --bad:#f28b82; --bad-soft:#3a1d1b; --wait:#a3b2c6; --wait-soft:#222b36; color-scheme:dark}
 body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5}
-.wrap{direction:rtl;max-width:1500px;margin:0 auto;padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:20px}
+.wrap{direction:rtl;max-width:1800px;margin:0 auto;padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:20px}
 h1,h2,h3{font-family:var(--f-display);text-wrap:balance;margin:0}
 h1{font-size:1.6rem}
 h2{font-size:1.15rem}
@@ -304,10 +304,11 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
  .card .ids .idrow{padding:5px 8px}
 }
 @media (max-width:340px){.card .ids{grid-template-columns:1fr}}
-/* v1.54: one day picked → cards fill the screen width in a grid; phone stays one column */
+/* v1.54/1.55: one day picked → cards fill the screen width in a grid (few cards stretch to fill the row); phone stays one column */
 .board.one{max-width:none}
-.board.one .day{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));align-items:start}
-.board.one .day>.dayhead,.board.one .day>.empty{grid-column:1/-1}
+.board.one .day{flex-direction:row;flex-wrap:wrap;align-items:flex-start}
+.board.one .day>*{flex:1 1 360px;min-width:0}
+.board.one .day>.dayhead,.board.one .day>.empty{flex-basis:100%}
 </style>
 
 <div class="wrap">
@@ -378,7 +379,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.54 · 09/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.55 · 09/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
