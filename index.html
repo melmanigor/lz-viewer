@@ -304,6 +304,10 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
  .card .ids .idrow{padding:5px 8px}
 }
 @media (max-width:340px){.card .ids{grid-template-columns:1fr}}
+/* v1.54: one day picked → cards fill the screen width in a grid; phone stays one column */
+.board.one{max-width:none}
+.board.one .day{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));align-items:start}
+.board.one .day>.dayhead,.board.one .day>.empty{grid-column:1/-1}
 </style>
 
 <div class="wrap">
@@ -374,7 +378,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.53 · 09/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.54 · 09/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
