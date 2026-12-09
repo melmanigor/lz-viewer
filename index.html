@@ -374,7 +374,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.52 · 08/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.53 · 09/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -485,12 +485,19 @@ function parsePlan(aoa){
 /* Postponed task (איגור, 8/12/2026, "יש חסד עמנואל"): the Excel keeps a row per try ("נדחה ליום שני", "נדחה מיום ראשון"...)
    with the same safe number. Only the latest try is the real task, the older rows are dropped. */
 const POSTPONED = /נדח[התו]|הועבר|מיום\s*(ראשון|שני|שלישי|רביעי|חמישי|שישי)|מתאריך/;   // נדחה, נדחתה, "החלפה מיום שני", הועבר...
-function dropPostponed(rows){
-  const last = new Map();
-  for (const p of rows){ const k = devNo(p.device); if (!k || !POSTPONED.test(p.site)) continue;
-    if (!last.has(k) || p.date >= last.get(k).date) last.set(k, p); }
-  return rows.filter(p => { const k = devNo(p.device), l = last.get(k);
-    return !l || p === l || Math.abs(toUTC(p.date) - toUTC(l.date)) > 21*864e5; });
+const CANCELLED = /ביטול/;
+const moved = p => p.moved || POSTPONED.test(p.site);
+function dropPostponed(rows){   // same safe no. twice within 21 days, one of them "נדחה"/"מיום שני"/"ביטול": it is one task, only the latest row counts
+  const by = new Map();
+  rows.forEach((p, i) => { const k = devNo(p.device); if (!k) return; if (!by.has(k)) by.set(k, []); by.get(k).push([p, i]); });
+  const drop = new Set();
+  for (const g of by.values()){
+    if (g.length < 2 || !g.some(([p]) => POSTPONED.test(p.site) || CANCELLED.test(p.site))) continue;
+    g.sort((a, b) => a[0].date.localeCompare(b[0].date) || a[1] - b[1]);
+    const last = g[g.length-1][0];
+    for (const [p] of g.slice(0, -1)) if (toUTC(last.date) - toUTC(p.date) <= 21*864e5){ drop.add(p); last.moved = true; }
+  }
+  return rows.filter(p => !drop.has(p));
 }
 
 /* ---------- email (image read by Claude) ---------- */
@@ -529,7 +536,7 @@ async function readImages(files){
 function compare(p, e){
   const d = [];
   const dayLbl = x => `${DAYS[toUTC(x).getUTCDay()]} ${dm(x)}`;
-  if (p.date !== e.date && !POSTPONED.test(p.site)) d.push(`יום שונה: בתכנית ${dayLbl(p.date)}, במייל ${dayLbl(e.date)}`);
+  if (p.date !== e.date && !moved(p)) d.push(`יום שונה: בתכנית ${dayLbl(p.date)}, במייל ${dayLbl(e.date)}`);
   if (devNo(e.device) && devNo(p.device) && devNo(p.device) !== devNo(e.device)) d.push(`מספר כספת שונה: בתכנית ${p.device || "—"}, במייל ${e.device}`);
   if (!devNo(e.device) && devNo(p.device)) d.push(`מספר כספת חסר בטבלת הסריאלים (לפי האקסל: ${p.device})`);
   return d;
@@ -540,7 +547,7 @@ function buildItems(){
     const dn = devNo(e.device); let pi = -1;
     if (dn){
       pi = plan.findIndex((p,i) => !used.has(i) && devNo(p.device) === dn && p.date === e.date);
-      if (pi < 0) pi = plan.findIndex((p,i) => !used.has(i) && devNo(p.device) === dn && Math.abs(toUTC(p.date) - toUTC(e.date)) <= (POSTPONED.test(p.site) ? 21 : 7)*864e5);
+      if (pi < 0) pi = plan.findIndex((p,i) => !used.has(i) && devNo(p.device) === dn && Math.abs(toUTC(p.date) - toUTC(e.date)) <= (moved(p) ? 21 : 7)*864e5);
     }
     if (pi < 0){
       let best = 0.6;
@@ -1277,6 +1284,9 @@ async function loadWeeks(){
 }
 async function openWeek(w){
   if (dirty && !confirmDiscard()) return;
+  if (!archiveWeek && state.plan.some(p => weekOf(p.date) === w)){   // the live Excel still has this week: it is newer than the archived copy
+    state.week = w; pickedDay = "week"; render(); window.scrollTo({ top: 0, behavior: "smooth" }); return;
+  }
   try{
     const res = await rpc("lz_week_get", { p_token: getToken(), p_week: w });
     if (!res) { toast("השבוע לא נמצא"); return; }
