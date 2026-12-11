@@ -10,6 +10,25 @@ pip install pywin32 openpyxl
 
 שמרו את שלושת הקבצים באותה תיקייה: `sync_schedule.py`, ‏`schedule_template.html`, ‏`run.bat`.
 
+## לינוקס (שרת קבוע, בלי Windows ובלי Outlook)
+
+עובד על Ubuntu 24.04 או Linux Mint 22. הקריאה מהמייל היא ב-IMAP והשליחה ב-SMTP, עם כניסה של מיקרוסופט (כמו Thunderbird), בלי אישור של IT.
+
+התקנה (פקודה אחת בטרמינל):
+
+    wget -qO- https://raw.githubusercontent.com/melmanigor/lz-viewer/main/sync/install_linux.sh | bash
+
+ההתקנה: מתקינה פייתון וקורא אקסל, מורידה את הקבצים ל-`~/lz-sync`, מבקשת להדביק את `viewer_config.json` מה-Windows, מבקשת כניסה למייל (קוד שמקלידים ב-microsoft.com/devicelogin, אפשר מהטלפון), ומוסיפה הרצה כל 30 דקות בין 07:00 ל-19:00 (cron).
+
+ההבדלים מ-Windows:
+- מייל הפערים לא נפתח בחלון. ב-`./run.sh` (במקום run.bat) הוא נשמר בתיקיית הטיוטות, ושולחים אותו מ-Outlook בטלפון או באתר.
+- אין התראות בפינת המסך. הכול נכתב ל-`~/Documents/לוז התקנות/log.txt`, וההודעות באתר נשארות כרגיל.
+- טפסי סיור שכבר נשלחו להדפסה ממחשב אחר (לפי מה שמופיע באתר) לא נשלחים שוב.
+- אם הכניסה למייל פגה (למשל אחרי שינוי סיסמה): `cd ~/lz-sync && python3 sync_schedule.py --login`.
+
+אחרי שהשרת עובד, לכבות את ההרצה האוטומטית ב-Windows, כדי ששני המחשבים לא יעבדו יחד:
+`schtasks /Change /TN "LZ Install Schedule" /Disable`
+
 ## הרצה
 
 לחיצה כפולה על `run.bat`, או:
