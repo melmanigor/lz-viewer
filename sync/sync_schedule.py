@@ -57,6 +57,9 @@ _HEB_RUN = re.compile(r"[\u0590-\u05FF][\u0590-\u05FF\s'\"\-]*[\u0590-\u05FF]|[\
 
 def con(msg):
     """חלון ה-cmd לא מציג עברית מימין לשמאל, אז הופכים כל רצף עברי כדי שייקרא נכון (רק בחלון, לא בקובץ הלוג)."""
+    if os.name != "nt":   # בטרמינל של לינוקס עברית מוצגת נכון
+        return str(msg)
+
     def flip(m):
         return m.group(0)[::-1]
     return _HEB_RUN.sub(flip, str(msg))
@@ -130,12 +133,41 @@ def iter_folders(folder):
         yield from iter_folders(sub)
 
 
-def outlook_available():
+MAIL_LOGIN = HERE / "mail_login.json"   # לינוקס: הכניסה לתיבת המייל (נוצר ב- --login). לא לשתף.
+_MAILBOX = None
+
+
+def mail_backend():
+    """"outlook" ב-Windows עם Outlook, "imap" בלינוקס אחרי --login, אחרת None."""
     try:
         import win32com.client  # noqa: F401
-        return True
+        return "outlook"
     except ImportError:
-        return False
+        pass
+    if MAIL_LOGIN.exists() or os.environ.get("LZ_MAIL_TEST_PASSWORD"):
+        return "imap"
+    return None
+
+
+def outlook_available():
+    return mail_backend() is not None
+
+
+def outlook_app():
+    """Outlook (Windows) או תיבת IMAP שמתנהגת כמוהו (לינוקס)."""
+    global _MAILBOX
+    kind = mail_backend()
+    if kind == "outlook":
+        import win32com.client
+        return win32com.client.Dispatch("Outlook.Application")
+    if kind == "imap":
+        if _MAILBOX is None:
+            import mail_imap
+            _MAILBOX = mail_imap.Mailbox(MAIL_LOGIN, OUTPUT_DIR / ".mailcache", lookback_days=DAYS_BACK + 1, log=log)
+        return _MAILBOX
+    if os.name == "nt":
+        sys.exit("Missing pywin32. Install with: pip install pywin32")
+    sys.exit("Not signed in to the mailbox. Run: python3 sync_schedule.py --login")
 
 
 def sender_text(item):
@@ -198,12 +230,7 @@ def pick_brinks(cands, workdir):
 
 def fetch_from_outlook(workdir: Path):
     """מחזיר (נתיב אקסל, מידע על מייל ברינקס) מהמיילים האחרונים."""
-    try:
-        import win32com.client  # pywin32
-    except ImportError:
-        sys.exit("Missing pywin32. Install with: pip install pywin32")
-
-    ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+    ns = outlook_app().GetNamespace("MAPI")
     since = dt.datetime.now() - dt.timedelta(days=DAYS_BACK)
     roots = []
     for name in OUTLOOK_FOLDERS:
@@ -682,10 +709,14 @@ def gaps_email_html(gaps):
 
 def open_gaps_draft(gaps):
     """פותח ב-Outlook טיוטה לאישור. לא שולח."""
-    import win32com.client
-    mail = win32com.client.Dispatch("Outlook.Application").CreateItem(0)
+    mail = outlook_app().CreateItem(0)
     mail.To = GAPS_EMAIL_TO
     mail.Subject = f"פערים בסריאלים לכספות ({len(gaps)})"
+    if mail_backend() == "imap":   # בלינוקס אין חלון של Outlook: הטיוטה נשמרת בתיקיית הטיוטות
+        mail.HTMLBody = gaps_email_html(gaps)
+        mail.Save()
+        log(f"✉ Draft saved in your Drafts folder, to {GAPS_EMAIL_TO}. Open Outlook (phone or web), check it and press Send only if you approve.")
+        return
     mail.Display()                       # מציג את החלון קודם, כדי שהחתימה שלך תיכנס
     mail.HTMLBody = gaps_email_html(gaps) + mail.HTMLBody
     log(f"✉ Draft opened to {GAPS_EMAIL_TO}. Check it and press Send in Outlook only if you approve.")
@@ -772,8 +803,7 @@ def reply_text_only(body):
 
 def fetch_replies(seen_ids):
     """תשובות חדשות מברינקס למייל הפערים."""
-    import win32com.client
-    ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+    ns = outlook_app().GetNamespace("MAPI")
     since = dt.datetime.now() - dt.timedelta(days=DAYS_BACK)
     out = []
     for folder in iter_folders(ns.GetDefaultFolder(6)):
@@ -845,7 +875,7 @@ def seen_reply_ids():
 
 # ================================================================ Technician viewer
 UPDATE_URL = "https://raw.githubusercontent.com/melmanigor/lz-viewer/main/sync/"
-UPDATE_FILES = ["sync_schedule.py", "schedule_template.html", "README.md"]   # viewer_config.json וקבצי ה-bat לא מתעדכנים
+UPDATE_FILES = ["sync_schedule.py", "mail_imap.py", "schedule_template.html", "README.md"]   # viewer_config.json וקבצי ה-bat לא מתעדכנים
 
 
 SITE_URL = "https://melmanigor.github.io/lz-viewer/"
@@ -938,12 +968,13 @@ def sync_sent_flag(gaps, since):
     """אם מייל פערים נשלח מ-Outlook אחרי שהגיע מייל הסריאלים, הכפתור באתר הופך לאפור ('נשלח') אצל שניכם."""
     try:
         cfg = json.loads(VIEWER_CONFIG.read_text(encoding="utf-8"))
-        import win32com.client
     except Exception:
+        return
+    if not mail_backend():
         return
     import urllib.request
     try:
-        sent = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI").GetDefaultFolder(5).Items
+        sent = outlook_app().GetNamespace("MAPI").GetDefaultFolder(5).Items
         sent.Sort("[SentOn]", True)
         last = None
         for i, it in enumerate(sent):
@@ -1086,7 +1117,12 @@ def main():
     ap.add_argument("--force", action="store_true", help="לבנות מחדש גם אם לא היה שינוי")
     ap.add_argument("--no-open", action="store_true", help="לא לפתוח את הדפדפן בסוף")
     ap.add_argument("--no-update", action="store_true", help="לא לבדוק עדכונים ב-GitHub")
+    ap.add_argument("--login", action="store_true", help="לינוקס: כניסה לתיבת המייל של העבודה (פעם אחת)")
     args = ap.parse_args()
+    if args.login:
+        import mail_imap
+        mail_imap.Auth(MAIL_LOGIN).login(say=log)
+        return
     if not args.no_update:
         self_update()
 
@@ -1339,7 +1375,6 @@ def form_key(p):
 def find_forms(plan_rows):
     """טפסי סיור חתומים (PDF) של כספות שמותקנות/מוחלפות השבוע והשבוע הבא.
     מחזיר (טפסים חדשים שעוד לא נשלחו להדפסה, משימות השבוע שאין להן טופס בכלל)."""
-    import win32com.client
     today = dt.date.today()
     start = today - dt.timedelta(days=(today.weekday() + 1) % 7)            # יום ראשון של השבוע הזה
     end = start + dt.timedelta(days=13)                                       # שבת של השבוע הבא (איגור, 2/12: גם השבוע הבא)
@@ -1348,7 +1383,8 @@ def find_forms(plan_rows):
     if not tasks:
         return [], [], {}
     done = printed_forms()
-    ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+    remote = remote_forms_status({week_of(p["date"]) for p in tasks})
+    ns = outlook_app().GetNamespace("MAPI")
     since = dt.datetime.now() - dt.timedelta(days=FORMS_DAYS_BACK)
     cands = []
     for folder in forms_store_folders(ns):
@@ -1381,6 +1417,12 @@ def find_forms(plan_rows):
         if not pdfs:
             continue
         covered.update(rows)
+        # כבר נשלח להדפסה ממחשב אחר (למשל Windows לפני המעבר ללינוקס): לפי מה שמופיע באתר, אותו טופס מאותו יום
+        sent_elsewhere = [remote.get(form_key(tasks[k])) for k in rows]
+        if item.EntryID not in done and all(r and r.get("st") == "sent" and r.get("form") == f"{received:%d/%m/%Y}" for r in sent_elsewhere):
+            done[item.EntryID] = {"device": tasks[rows[0]].get("device") or "—", "site": tasks[rows[0]]["site"],
+                                  "at": sent_elsewhere[0].get("at", ""), "elsewhere": True}
+            save_printed_forms(done)
         for k in rows:
             st = {"st": "sent", "at": done[item.EntryID].get("at", "")} if item.EntryID in done else {"st": "new"}
             status[form_key(tasks[k])] = {**st, "form": f"{received:%d/%m/%Y}", "week": week_of(tasks[k]["date"]),
@@ -1468,11 +1510,37 @@ def printed_forms():
         return {}
 
 
+def save_printed_forms(done):
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUTPUT_DIR / "printed_forms.json").write_text(json.dumps(done, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def remote_forms_status(weeks):
+    """מצב הטפסים כפי שפורסם לאתר (מכל מחשב). כך טופס שכבר הודפס לא נשלח שוב אחרי מעבר מחשב."""
+    try:
+        cfg = json.loads(VIEWER_CONFIG.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    import urllib.request
+    out = {}
+    for w in sorted(weeks):
+        try:
+            req = urllib.request.Request(cfg["supabase_url"].rstrip("/") + "/rest/v1/rpc/lz_flag_get",
+                                         data=json.dumps({"p_token": cfg["admin_token"], "p_key": f"forms:{w}"}).encode(),
+                                         headers={"apikey": cfg["key"], "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                t = r.read()
+            cur = json.loads(t) if t else None
+            out.update((cur or {}).get("items") or {})
+        except Exception as ex:
+            log(f"  (Reading forms status from the site failed: {ex})")
+    return out
+
+
 def send_forms_to_printer(forms):
     """שולח כל PDF במייל נפרד למדפסת (HP ePrint מגבילה גודל ומספר קבצים). רק אחרי אישור שלך."""
-    import win32com.client
     import tempfile
-    app = win32com.client.Dispatch("Outlook.Application")
+    app = outlook_app()
     done = printed_forms()
     tmp = Path(tempfile.mkdtemp())
     for f in forms:
@@ -1486,8 +1554,7 @@ def send_forms_to_printer(forms):
         mail.Send()
         done[f["item"].EntryID] = {"device": f["device"], "site": f["plan"]["site"], "at": f"{dt.datetime.now():%d/%m/%Y %H:%M}"}
         log(f"  ✓ Sent to printer: {f['plan']['site']} | safe {f['device']}")
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    (OUTPUT_DIR / "printed_forms.json").write_text(json.dumps(done, ensure_ascii=False, indent=1), encoding="utf-8")
+    save_printed_forms(done)
 
 
 def handle_forms(plan_rows, auto):
@@ -1520,5 +1587,20 @@ def handle_forms(plan_rows, auto):
                      "\n".join(f"• {day_label(p['date'])}: {p['site']} | {p['task']} | כספת {p['device'] or '—'}" for p in missing))
 
 
+def run():
+    try:
+        main()
+    except Exception as ex:
+        if type(ex).__name__ != "NeedLogin":
+            raise
+        log(f"✗ {ex}")
+        notify("לוז התקנות: צריך להיכנס שוב למייל", "הפעל: python3 sync_schedule.py --login")
+        sys.exit(2)
+    finally:
+        if _MAILBOX is not None:
+            _MAILBOX.prune_cache()
+            _MAILBOX.close()
+
+
 if __name__ == "__main__":
-    main()
+    run()
