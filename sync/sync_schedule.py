@@ -137,6 +137,9 @@ MAIL_LOGIN = HERE / "mail_login.json"   # לינוקס: הכניסה לתיבת 
 _MAILBOX = None
 
 
+RUN_CMD = "run.bat" if os.name == "nt" else "~/lz-sync/run.sh"   # ההרצה הידנית (עם שאלות)
+
+
 def mail_backend():
     """"outlook" ב-Windows עם Outlook, "imap" בלינוקס אחרי --login, אחרת None."""
     try:
@@ -1182,7 +1185,7 @@ def main():
             if replies:
                 log(f"✉ Found {len(replies)} new Brinks replies to the gaps email")
                 if args.auto:
-                    notify("לוז התקנות: ברינקס ענו", f"{len(replies)} תשובות למייל הפערים מחכות לאישור שלך. הפעל את run.bat.")
+                    notify("לוז התקנות: ברינקס ענו", f"{len(replies)} תשובות למייל הפערים מחכות לאישור שלך. הפעל את {RUN_CMD}.")
                 else:
                     review_replies(replies, find_gaps(plan_rows, email_rows))
         except Exception as ex:
@@ -1284,7 +1287,7 @@ def main():
             names = ", ".join(g["plan"]["site"] for g in gaps[:3]) + ("…" if len(gaps) > 3 else "")
             notify(f"לוז התקנות: {len(gaps)} פערים מול ברינקס", names)
             if args.auto:
-                log("  (Background run: to approve the gaps email, run run.bat)")
+                log(f"  (Background run: to approve the gaps email, run {RUN_CMD})")
             elif local:
                 prev = OUTPUT_DIR / f"מייל פערים {now:%Y-%m-%d}.html"
                 prev.write_text("<!doctype html><meta charset='utf-8'>" + gaps_email_html(gaps), encoding="utf-8")
