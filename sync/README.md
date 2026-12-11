@@ -16,7 +16,7 @@ pip install pywin32 openpyxl
 
 התקנה (פקודה אחת בטרמינל):
 
-    curl -fsSL https://raw.githubusercontent.com/melmanigor/lz-viewer/main/sync/install_linux.sh | bash
+    wget -qO- https://raw.githubusercontent.com/melmanigor/lz-viewer/main/sync/install_linux.sh | bash
 
 ההתקנה: מתקינה פייתון וקורא אקסל, מורידה את הקבצים ל-`~/lz-sync`, מבקשת להדביק את `viewer_config.json` מה-Windows, מבקשת כניסה למייל (קוד שמקלידים ב-microsoft.com/devicelogin, אפשר מהטלפון), ומוסיפה הרצה כל 30 דקות בין 07:00 ל-19:00 (cron).
 
