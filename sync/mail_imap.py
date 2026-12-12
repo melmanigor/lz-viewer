@@ -359,8 +359,9 @@ class Items:
         m = re.search(r"subject\"?\s+LIKE\s+'%(.+?)%'", flt, re.I)
         if m:
             n._subject = m.group(1)
-            if not re.search(r"\[ReceivedTime\]", flt):
-                n._since = None           # לפי נושא: בלי הגבלת תאריך (כמו ב-Outlook)
+            if not re.search(r"\[ReceivedTime\]", flt):   # לפי נושא: עד subject_days אחורה (טפסי סיור)
+                days = self._folder._box.subject_days
+                n._since = dt.datetime.now() - dt.timedelta(days=days) if days else None
         return n._resolve()
 
     def __iter__(self):
@@ -468,10 +469,11 @@ class OutMail:
 class Mailbox:
     """החיבור לתיבה: אחד לכל הרצה."""
 
-    def __init__(self, token_path, cache_dir, lookback_days=11, log=print):
+    def __init__(self, token_path, cache_dir, lookback_days=11, log=print, subject_days=None):
         self.auth = Auth(token_path)
         self.cache = Path(cache_dir)
         self.lookback_days = lookback_days
+        self.subject_days = subject_days
         self.log = log
         self._imap = None
         self._selected = None
@@ -591,8 +593,11 @@ class Mailbox:
             if typ != "OK":
                 raise RuntimeError(f"search failed in {folder.Name}")
             return data
+        t0 = time.time()
         data = self._run(go)
         uids = [int(x) for x in b" ".join(d for d in data if d).split()]
+        if len(uids) > 300 or time.time() - t0 > 10:
+            self.log(f"  ({folder.Name}: {len(uids)} emails to check{', subject ' + subject if subject else ''}, {time.time() - t0:.0f}s)")
         return sorted(uids, reverse=True)
 
     def fetch_headers(self, folder, uids):

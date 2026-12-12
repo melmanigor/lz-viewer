@@ -166,7 +166,8 @@ def outlook_app():
     if kind == "imap":
         if _MAILBOX is None:
             import mail_imap
-            _MAILBOX = mail_imap.Mailbox(MAIL_LOGIN, OUTPUT_DIR / ".mailcache", lookback_days=DAYS_BACK + 1, log=log)
+            _MAILBOX = mail_imap.Mailbox(MAIL_LOGIN, OUTPUT_DIR / ".mailcache", lookback_days=DAYS_BACK + 1, log=log,
+                                          subject_days=FORMS_DAYS_BACK + 1)
         return _MAILBOX
     if os.name == "nt":
         sys.exit("Missing pywin32. Install with: pip install pywin32")
@@ -1202,7 +1203,7 @@ def main():
     except Exception:
         last = {}
     if not args.force and last.get("fp") == fp and Path(last.get("out", "")).exists():
-        log(f"= No change since the last run ({last.get('at')}). Opening the current schedule.")
+        log(f"= No change since the last run ({last.get('at')})." + ("" if args.no_open else " Opening the current schedule."))
         if not local and plan_path:   # טפסי סיור חדשים יכולים להגיע גם כשהלוז לא השתנה
             try:
                 handle_forms(plan_rows, args.auto)
