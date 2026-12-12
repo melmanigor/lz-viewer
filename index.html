@@ -191,6 +191,12 @@ th,td{text-align:start;padding:7px 8px;border-bottom:1px solid var(--line);verti
 th{color:var(--muted);font-weight:500;font-size:.8rem}
 .note{font-size:.85rem;color:var(--muted)}
 .banner{background:var(--accent-soft);color:var(--ink);border-radius:8px;padding:8px 12px;font-size:.88rem}
+/* v1.56: server status, owner only */
+.srv{border-radius:8px;padding:6px 12px;font-size:.85rem;line-height:1.5}
+.srv.ok{background:#e8f6ec;color:#14532d}
+.srv.bad{background:#fde8e8;color:#7f1d1d;border-inline-start:6px solid #dc2626;padding:10px 14px;font-size:.92rem}
+.srv code{background:rgba(0,0,0,.07);border-radius:4px;padding:1px 6px;direction:ltr;unicode-bidi:isolate;user-select:all;font-size:.85em}
+@media (prefers-color-scheme: dark){.srv.ok{background:#12301d;color:#bdf0cc}.srv.bad{background:#3a1212;color:#ffd0d0}.srv code{background:rgba(255,255,255,.1)}}
 .toast{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:8px;font-size:.9rem}
 #login{max-width:420px;width:100%;margin:8vh auto 0;align-self:center}
 @media (max-width:600px){#login{margin-top:4vh;padding:20px}#login h2{font-size:1.4rem}.lf{font-size:1rem}.lf input{font-size:16px;padding:12px}#lbtn{font-size:1.05rem;padding:12px}}
@@ -326,6 +332,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="sres" id="sres" hidden></div>
   </div>
   <div class="banner" id="vmsg" hidden></div>
+  <div class="srv" id="srv" role="status" hidden></div>
   <form class="panel" id="login" hidden autocomplete="on">
     <h2>כניסה</h2>
     <p class="note" style="margin:0">נכנסים פעם אחת, והטלפון זוכר אותך.</p>
@@ -379,7 +386,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.55 · 09/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.56 · 12/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -1006,7 +1013,7 @@ $("login").addEventListener("submit", async ev => {
   }catch(e){ showLogin("אין חיבור כרגע. נסה שוב."); }
   finally{ b.disabled = false; b.textContent = "כניסה"; }
 });
-$("logout").onclick = () => { $("usersBtn").hidden = true; store.set("viewerToken", ""); history.replaceState(null, "", location.pathname); showLogin(); };
+$("logout").onclick = () => { $("usersBtn").hidden = true; isOwner = false; clearTimeout(srvTimer); $("srv").hidden = true; store.set("viewerToken", ""); history.replaceState(null, "", location.pathname); showLogin(); };
 
 /* ---------- user management (only igor sees it; the server checks it too) ---------- */
 async function umCall(name, body){
@@ -1023,9 +1030,58 @@ async function umCall(name, body){
   return j;
 }
 async function checkOwner(){
-  try{ const w = await umCall("lz_whoami", { p_token: getToken() }); $("usersBtn").hidden = !(w && w.owner); }
-  catch{ $("usersBtn").hidden = true; }
+  let owner = false;
+  try{ const w = await umCall("lz_whoami", { p_token: getToken() }); owner = !!(w && w.owner); }
+  catch{ owner = false; }
+  $("usersBtn").hidden = !owner;
+  isOwner = owner;
+  if (owner) srvLoad(); else $("srv").hidden = true;
 }
+
+/* ---------- v1.56: is the sync server alive? Only the owner sees it.
+   The server publishes server:status {at, ok, kind, err, last_ok, host} on every scheduled run (every 30 min, 07:00-19:00). ---------- */
+let isOwner = false, srvTimer = 0;
+function srvExpected(now){   // when the latest scheduled run should have happened
+  const d = new Date(now), h = d.getHours();
+  if (h >= 19){ d.setHours(19, 0, 0, 0); return d; }
+  if (h < 7){ d.setDate(d.getDate() - 1); d.setHours(19, 0, 0, 0); return d; }
+  d.setMinutes(d.getMinutes() < 30 ? 0 : 30, 0, 0); return d;
+}
+function srvWhen(t){
+  const d = new Date(t), now = new Date();
+  const hm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  if (d.toDateString() === now.toDateString()) return "היום " + hm;
+  const y = new Date(now); y.setDate(y.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "אתמול " + hm;
+  return `${d.getDate()}/${d.getMonth() + 1} ${hm}`;
+}
+async function srvLoad(){
+  clearTimeout(srvTimer);
+  if (!isOwner) return;
+  srvTimer = setTimeout(srvLoad, 5 * 60 * 1000);
+  let st = null;
+  try{ st = await rpc("lz_flag_get", { p_token: getToken(), p_key: "server:status" }); }catch{ return; }
+  const el = $("srv");
+  if (!st || !st.at){ el.hidden = true; return; }
+  const now = Date.now(), at = Date.parse(st.at);
+  const stale = at < srvExpected(now).getTime() - 45 * 60 * 1000;
+  let html, bad = true;
+  if (stale){
+    html = `⚠️ <b>השרת לא דיווח מאז ${srvWhen(at)}.</b> כנראה שהמחשב כבוי, במצב שינה או בלי אינטרנט. הלוז לא מתעדכן מהמייל עד שהוא יחזור.`;
+  } else if (!st.ok && st.kind === "login"){
+    html = `⚠️ <b>השרת לא מצליח להיכנס למייל</b> (${srvWhen(at)}). הלוז לא מתעדכן. במחשב של השרת, פתח טרמינל והרץ: <code>cd ~/lz-sync && python3 sync_schedule.py --login</code>`
+      + (st.last_ok ? `<br>עדכון מוצלח אחרון: ${srvWhen(st.last_ok)}` : "");
+  } else if (!st.ok){
+    html = `⚠️ <b>ההרצה האחרונה בשרת נכשלה</b> (${srvWhen(at)}): ${esc(st.err || "")}` + (st.last_ok ? `<br>עדכון מוצלח אחרון: ${srvWhen(st.last_ok)}` : "");
+  } else {
+    bad = false;
+    html = `✓ השרת תקין · בדיקה אחרונה ${srvWhen(at)}`;
+  }
+  el.className = "srv " + (bad ? "bad" : "ok");
+  el.innerHTML = html;
+  el.hidden = false;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && isOwner) srvLoad(); });
 function umMsg(t, cls){ const m = $("umMsg"); m.textContent = t || ""; m.className = "um-msg" + (cls ? " " + cls : ""); }
 function umEdit(u){
   $("umU").value = u || ""; $("umU").readOnly = !!u; $("umP").value = "";

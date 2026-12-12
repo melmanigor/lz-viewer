@@ -1591,13 +1591,56 @@ def handle_forms(plan_rows, auto):
                      "\n".join(f"• {day_label(p['date'])}: {p['site']} | {p['task']} | כספת {p['device'] or '—'}" for p in missing))
 
 
+def heartbeat(ok, kind="", err=""):
+    """מצב השרת באתר (server:status): מתי רץ לאחרונה, אם הצליח, ומה הבעיה. רק בהרצה האוטומטית."""
+    if "--auto" not in sys.argv:
+        return
+    try:
+        cfg = json.loads(VIEWER_CONFIG.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    import socket
+    import urllib.request
+    now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    state_path = OUTPUT_DIR / ".server_status.json"
+    try:
+        last_ok = json.loads(state_path.read_text(encoding="utf-8")).get("last_ok", "")
+    except Exception:
+        last_ok = ""
+    if ok:
+        last_ok = now
+    try:
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps({"last_ok": last_ok}), encoding="utf-8")
+    except Exception:
+        pass
+    value = {"at": now, "ok": ok, "kind": kind, "err": str(err)[:300], "last_ok": last_ok,
+             "host": socket.gethostname(), "os": "windows" if os.name == "nt" else "linux"}
+    try:
+        req = urllib.request.Request(cfg["supabase_url"].rstrip("/") + "/rest/v1/rpc/lz_flag_set",
+                                     data=json.dumps({"p_token": cfg["admin_token"], "p_key": "server:status", "p_value": value},
+                                                     ensure_ascii=False).encode(),
+                                     headers={"apikey": cfg["key"], "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=20).read()
+    except Exception as ex:
+        log(f"  (Publishing server status failed: {ex})")
+
+
 def run():
     try:
         main()
+        heartbeat(True)
+    except SystemExit as ex:
+        if isinstance(ex.code, str):    # יציאה עם הודעת שגיאה (למשל לא מחובר למייל)
+            heartbeat(False, "login" if "--login" in ex.code else "error", ex.code)
+        raise
     except Exception as ex:
         if type(ex).__name__ != "NeedLogin":
+            auth = any(k in str(ex) for k in ("AUTHENTICATE failed", "AUTHENTICATIONFAILED", "SMTP sign-in failed"))
+            heartbeat(False, "login" if auth else "error", f"{type(ex).__name__}: {ex}")
             raise
         log(f"✗ {ex}")
+        heartbeat(False, "login", str(ex))
         notify("לוז התקנות: צריך להיכנס שוב למייל", "הפעל: python3 sync_schedule.py --login")
         sys.exit(2)
     finally:
