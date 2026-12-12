@@ -148,7 +148,9 @@ class Auth:
         t = _post(AUTH_URL + "token", {"grant_type": "refresh_token", "client_id": CLIENT_ID,
                                        "refresh_token": data["refresh_token"], "scope": SCOPES})
         if "access_token" not in t:
-            raise NeedLogin(f"Mailbox sign-in expired ({t.get('error')}). Run: python3 sync_schedule.py --login")
+            why = (t.get("error_description") or "").split("\r")[0].split("\n")[0][:300]
+            raise NeedLogin(f"Mailbox sign-in expired ({t.get('error')}; signed in {data.get('updated', '?')}; {why}). "
+                            "Run: python3 sync_schedule.py --login")
         return self._store(t, data)["access_token"]
 
 
