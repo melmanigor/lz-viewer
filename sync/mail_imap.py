@@ -42,6 +42,8 @@ SMTP_PORT = int(os.environ.get("LZ_SMTP_PORT", "587"))
 TEST_PASSWORD = os.environ.get("LZ_MAIL_TEST_PASSWORD")
 TEST_CAFILE = os.environ.get("LZ_MAIL_TEST_CAFILE")   # רק לבדיקות מול שרת מקומי. ריק = OAuth2 של מיקרוסופט
 
+NON_MAIL = {"calendar", "contacts", "tasks", "notes", "journal", "outbox", "sync issues", "conversation history",
+            "rss feeds", "rss subscriptions", "conflicts", "local failures", "server failures"}   # תיקיות של Exchange בלי מיילים
 HEADER_FIELDS = "SUBJECT FROM DATE MESSAGE-ID CONTENT-TYPE X-MS-HAS-ATTACH"
 CHUNK = 100
 
@@ -148,7 +150,9 @@ class Auth:
         t = _post(AUTH_URL + "token", {"grant_type": "refresh_token", "client_id": CLIENT_ID,
                                        "refresh_token": data["refresh_token"], "scope": SCOPES})
         if "access_token" not in t:
-            raise NeedLogin(f"Mailbox sign-in expired ({t.get('error')}). Run: python3 sync_schedule.py --login")
+            why = (t.get("error_description") or "").split("\r")[0].split("\n")[0][:300]
+            raise NeedLogin(f"Mailbox sign-in expired ({t.get('error')}; signed in {data.get('updated', '?')}; {why}). "
+                            "Run: python3 sync_schedule.py --login")
         return self._store(t, data)["access_token"]
 
 
@@ -357,8 +361,9 @@ class Items:
         m = re.search(r"subject\"?\s+LIKE\s+'%(.+?)%'", flt, re.I)
         if m:
             n._subject = m.group(1)
-            if not re.search(r"\[ReceivedTime\]", flt):
-                n._since = None           # לפי נושא: בלי הגבלת תאריך (כמו ב-Outlook)
+            if not re.search(r"\[ReceivedTime\]", flt):   # לפי נושא: עד subject_days אחורה (טפסי סיור)
+                days = self._folder._box.subject_days
+                n._since = dt.datetime.now() - dt.timedelta(days=days) if days else None
         return n._resolve()
 
     def __iter__(self):
@@ -466,15 +471,18 @@ class OutMail:
 class Mailbox:
     """החיבור לתיבה: אחד לכל הרצה."""
 
-    def __init__(self, token_path, cache_dir, lookback_days=11, log=print):
+    def __init__(self, token_path, cache_dir, lookback_days=11, log=print, subject_days=None):
         self.auth = Auth(token_path)
         self.cache = Path(cache_dir)
         self.lookback_days = lookback_days
+        self.subject_days = subject_days
         self.log = log
         self._imap = None
         self._selected = None
         self._folders = None
         self._uidv = {}
+        self._uidnext = {}
+        self._searches = None
         self.user = os.environ.get("LZ_MAIL_USER") or self.auth.user()
 
     # ---- Outlook-like entry points
@@ -514,6 +522,11 @@ class Mailbox:
             self._selected = folder.EntryID
             uv = c.response("UIDVALIDITY")[1]
             self._uidv[folder.EntryID] = (uv[0] or b"").decode() if uv and uv[0] else ""
+            un = c.response("UIDNEXT")[1]
+            try:
+                self._uidnext[folder.EntryID] = int(un[0]) if un and un[0] else 0
+            except ValueError:
+                self._uidnext[folder.EntryID] = 0
 
     def folders(self):
         if self._folders is None:
@@ -569,10 +582,46 @@ class Mailbox:
                     return f
         return Root(self)
 
+    def _search_cache(self):
+        if self._searches is None:
+            try:
+                self._searches = json.loads((self.cache / "searches.json").read_text(encoding="utf-8"))
+            except Exception:
+                self._searches = {}
+        return self._searches
+
     def search(self, folder, since, subject):
+        """חיפוש לפי נושא (טפסי סיור) נשמר בין הרצות: בפעם הבאה בודקים רק מיילים שהגיעו מאז."""
+        if folder.EntryID.split(folder._delim or "/")[0].lower() in NON_MAIL:
+            return []
+        if not subject:
+            return self._search(folder, since, subject, 0)
+        key = f"{self.user}|{folder.EntryID}|{subject}"
+        cache = self._search_cache()
+        old = cache.get(key) or {}
+        self._run(lambda c: self._select(c, folder))
+        uv, top = self._uidv.get(folder.EntryID, ""), self._uidnext.get(folder.EntryID, 0) - 1
+        start = old.get("top", 0) + 1 if old.get("uv") == uv and old.get("top") else 0
+        if start and top and start > top:
+            new = []
+        else:
+            new = [u for u in self._search(folder, since, subject, start) if u >= start]
+        uids = sorted(set(new) | set(old.get("uids", []) if start else []), reverse=True)
+        if top > 0:
+            cache[key] = {"uv": uv, "top": max(top, max(uids) if uids else 0), "uids": uids}
+            try:
+                self.cache.mkdir(parents=True, exist_ok=True)
+                (self.cache / "searches.json").write_text(json.dumps(cache), encoding="utf-8")
+            except Exception:
+                pass
+        return uids
+
+    def _search(self, folder, since, subject, start):
         def go(c):
             self._select(c, folder)
             crit = ["SINCE", _imap_date(since - dt.timedelta(days=1))] if since else []
+            if start:
+                crit += ["UID", f"{start}:*"]
             if subject:
                 try:      # חיפוש לפי נושא בעברית בצד השרת (מהיר). אם השרת לא תומך: מסננים אצלנו
                     c.literal = subject.encode("utf-8")
@@ -589,8 +638,11 @@ class Mailbox:
             if typ != "OK":
                 raise RuntimeError(f"search failed in {folder.Name}")
             return data
+        t0 = time.time()
         data = self._run(go)
         uids = [int(x) for x in b" ".join(d for d in data if d).split()]
+        if len(uids) > 300 or time.time() - t0 > 10:
+            self.log(f"  ({folder.Name}: {len(uids)} emails to check{', subject ' + subject if subject else ''}, {time.time() - t0:.0f}s)")
         return sorted(uids, reverse=True)
 
     def fetch_headers(self, folder, uids):
