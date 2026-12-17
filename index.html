@@ -196,6 +196,15 @@ th{color:var(--muted);font-weight:500;font-size:.8rem}
 .srv.ok{background:#e8f6ec;color:#14532d}
 .srv.bad{background:#fde8e8;color:#7f1d1d;border-inline-start:6px solid #dc2626;padding:10px 14px;font-size:.92rem}
 .srv code{background:rgba(0,0,0,.07);border-radius:4px;padding:1px 6px;direction:ltr;unicode-bidi:isolate;user-select:all;font-size:.85em}
+.rep{border-radius:8px;padding:10px 14px;background:#eef4ff;color:#1e3a8a;border-inline-start:6px solid #2563eb;font-size:.92rem;line-height:1.5}
+.rep ul{list-style:none;margin:6px 0 0;padding:0}
+.rep li{padding:6px 0;border-top:1px solid rgba(0,0,0,.08);display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.rep li .t{flex:1 1 220px}
+.rep b.mono{font-size:1.05em}
+.rep button{border:1px solid #93a3c4;background:#fff;color:inherit;border-radius:6px;padding:4px 12px;font:inherit;cursor:pointer}
+.rep button.ok{background:#15803d;border-color:#15803d;color:#fff}
+.rep button:disabled{opacity:.5}
+@media (prefers-color-scheme: dark){.rep{background:#13203d;color:#cfe0ff}.rep button{background:#1b2a4a}.rep li{border-color:rgba(255,255,255,.1)}}
 @media (prefers-color-scheme: dark){.srv.ok{background:#12301d;color:#bdf0cc}.srv.bad{background:#3a1212;color:#ffd0d0}.srv code{background:rgba(255,255,255,.1)}}
 .toast{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:8px;font-size:.9rem}
 #login{max-width:420px;width:100%;margin:8vh auto 0;align-self:center}
@@ -333,6 +342,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
   </div>
   <div class="banner" id="vmsg" hidden></div>
   <div class="srv" id="srv" role="status" hidden></div>
+  <div class="rep" id="rep" hidden></div>
   <form class="panel" id="login" hidden autocomplete="on">
     <h2>כניסה</h2>
     <p class="note" style="margin:0">נכנסים פעם אחת, והטלפון זוכר אותך.</p>
@@ -386,7 +396,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.58 · 17/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.59 · 17/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -946,11 +956,17 @@ document.addEventListener("paste", e => {
 $("prevW").onclick = () => { pickedDay = null; const w = [...new Set(buildItems().map(i => weekOf(i.date)))].sort(); const i = w.indexOf(state.week); if (i > 0){ state.week = w[i-1]; render(); } };
 $("nextW").onclick = () => { pickedDay = null; const w = [...new Set(buildItems().map(i => weekOf(i.date)))].sort(); const i = w.indexOf(state.week); if (i < w.length-1){ state.week = w[i+1]; render(); } };
 
+function fillBySerial(serial, value){
+  let n = 0;
+  for (const e of state.email) if (clean(e.serial) === clean(serial) && !devNo(e.device)){ e.device = clean(value); n++; }
+  return n;
+}
 function boot(){
 /* ---------- start with the 20/11 files ---------- */
 state.planRaw = SAMPLE_PLAN; state.plan = parsePlan(SAMPLE_PLAN); state.planName = SOURCE.planName || "";
 state.email = SAMPLE_EMAIL.map((r,i) => ({ ...r, task: normTask(r.task), order: i })).filter(e => KEEP.has(e.task));
 for (const o of (SOURCE.overrides || [])){
+  if (o.field === "device_by_serial"){ fillBySerial(o.serial, o.value); continue; }   // v1.59: safe number approved from a Brinks reply
   const k = devNo(o.device_in_plan); if (!k) continue;
   const target = o.field === "device" ? devNo(o.value) : k;
   for (const p of state.plan) if (devNo(p.device) === k){
@@ -993,7 +1009,7 @@ async function load(){
     for (const k in mailFlags) delete mailFlags[k];
     for (const k in formFlags) delete formFlags[k];
     state.week = null; boot(); state.sample = false;
-    loadWeeks(); eilatPopup(); safesStart(); fillFromArchive();
+    repApply(); loadWeeks(); eilatPopup(); safesStart(); fillFromArchive();
   }catch(e){ msg.textContent = "אין חיבור כרגע. נסה לרענן בעוד רגע."; }
 }
 function showLogin(err){
@@ -1014,7 +1030,7 @@ $("login").addEventListener("submit", async ev => {
   }catch(e){ showLogin("אין חיבור כרגע. נסה שוב."); }
   finally{ b.disabled = false; b.textContent = "כניסה"; }
 });
-$("logout").onclick = () => { $("usersBtn").hidden = true; isOwner = false; clearTimeout(srvTimer); $("srv").hidden = true; store.set("viewerToken", ""); history.replaceState(null, "", location.pathname); showLogin(); };
+$("logout").onclick = () => { $("usersBtn").hidden = true; isOwner = false; clearTimeout(srvTimer); $("srv").hidden = true; $("rep").hidden = true; repItems = []; store.set("viewerToken", ""); history.replaceState(null, "", location.pathname); showLogin(); };
 
 /* ---------- user management (only igor sees it; the server checks it too) ---------- */
 async function umCall(name, body){
@@ -1036,7 +1052,7 @@ async function checkOwner(){
   catch{ owner = false; }
   $("usersBtn").hidden = !owner;
   isOwner = owner;
-  if (owner) srvLoad(); else $("srv").hidden = true;
+  if (owner){ srvLoad(); repLoad(); } else { $("srv").hidden = true; $("rep").hidden = true; }
 }
 
 /* ---------- v1.56: is the sync server alive? Only the owner sees it.
@@ -1082,7 +1098,54 @@ async function srvLoad(){
   el.innerHTML = html;
   el.hidden = false;
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && isOwner) srvLoad(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && isOwner){ srvLoad(); repLoad(); } });
+
+/* ---------- v1.59: Brinks answered the gaps email with missing safe numbers. Only the owner approves.
+   The server publishes replies:pending {items:[{id, serial, site, date, task, value, from, received, status}]}.
+   status: pending -> ok / no (set here). The server picks up ok/no on its next run and keeps ok ones for good. ---------- */
+let repItems = [];
+async function repLoad(){
+  if (!isOwner) return;
+  let st = null;
+  try{ st = await rpc("lz_flag_get", { p_token: getToken(), p_key: "replies:pending" }); }catch{ return; }
+  repItems = (st && st.items) || [];
+  repRender(); repApply();
+}
+function repApply(){   // approved but not yet picked up by the server: show it now
+  let n = 0;
+  for (const i of repItems) if (i.status === "ok") n += fillBySerial(i.serial, i.value);
+  if (n && !archiveWeek) render();
+}
+function repRender(){
+  const el = $("rep"), pend = repItems.filter(i => i.status === "pending");
+  if (!isOwner || !pend.length){ el.hidden = true; return; }
+  const from = [...new Set(pend.map(i => `${i.from} (${i.received})`))].join(", ");
+  const grp = i => `${i.date}|${clean(i.site)}`;
+  el.innerHTML = `✉️ <b>${esc(from)} ענה למייל הפערים.</b> לאשר את מספרי הכספת? רק מה שתאשר ייכנס ללוז.<ul>` + pend.map(i => {
+    const twin = pend.filter(x => grp(x) === grp(i)).length > 1;
+    return `<li><span class="t">${esc(i.site)} · ${esc(i.task || "")} · ${DAYS[toUTC(i.date).getUTCDay()]} ${dm(i.date)} · סריאל <b class="mono">${esc(i.serial)}</b> ← כספת <b class="mono">${esc(i.value)}</b></span>
+      <button type="button" class="ok" data-id="${esc(i.id)}" data-a="ok">אשר</button><button type="button" data-id="${esc(i.id)}" data-a="no">דחה</button>${twin ? `<button type="button" data-id="${esc(i.id)}" data-a="swap">החלף ביניהם</button>` : ""}</li>`;
+  }).join("") + "</ul>";
+  el.hidden = false;
+  el.querySelectorAll("button").forEach(b => b.onclick = () => repAct(b.dataset.id, b.dataset.a));
+}
+async function repAct(id, a){
+  $("rep").querySelectorAll("button").forEach(b => b.disabled = true);
+  let st = null;
+  try{ st = await rpc("lz_flag_get", { p_token: getToken(), p_key: "replies:pending" }); }catch{}
+  const items = (st && st.items) || repItems, it = items.find(i => i.id === id);
+  if (!it || it.status !== "pending"){ repItems = items; repRender(); return; }
+  if (a === "swap"){   // the numbers of the same site and day, the other way round
+    const g = items.filter(i => i.status === "pending" && i.date === it.date && clean(i.site) === clean(it.site));
+    const vals = g.map(i => i.value); g.forEach((i, k) => i.value = vals[(k + 1) % vals.length]);
+  } else { it.status = a; it.at = new Date().toLocaleString("he-IL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", ""); }
+  try{
+    await rpc("lz_flag_set", { p_token: getToken(), p_key: "replies:pending", p_value: { ...(st || {}), items } });
+    repItems = items; repRender();
+    if (a === "ok"){ repApply(); toast("אושר. מספר הכספת נכנס ללוז"); }
+    else if (a === "no") toast("נדחה. הלוז נשאר לפי האקסל");
+  }catch{ toast("לא הצלחתי לשמור. נסה שוב"); repRender(); }
+}
 function umMsg(t, cls){ const m = $("umMsg"); m.textContent = t || ""; m.className = "um-msg" + (cls ? " " + cls : ""); }
 function umEdit(u){
   $("umU").value = u || ""; $("umU").readOnly = !!u; $("umP").value = "";
@@ -1151,7 +1214,7 @@ function updateMail(){
   a.setAttribute("aria-disabled", sent ? "true" : "false");
   a.textContent = sent ? `מייל פערים נשלח ${new Date(f.at).toLocaleDateString("he-IL",{day:"numeric",month:"numeric"})} ${new Date(f.at).toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"})}` : "הכן מייל פערים לברינקס";
   a.dataset.sig = gapSig(gaps);
-  const lines = gaps.map(i => `- ${i.p.site} (${i.p.task}), לפי התכנית: יום ${DAYS[toUTC(i.p.date).getUTCDay()]} ${dm(i.p.date)}, כספת ${i.p.device || "—"}. הפער: ${i.diffs.join("; ")}`);
+  const lines = gaps.map(i => `- ${i.p.site} (${i.p.task}), לפי התכנית: יום ${DAYS[toUTC(i.p.date).getUTCDay()]} ${dm(i.p.date)}, כספת ${i.p.device || "—"}, סריאל ${(i.e && i.e.serial) || "—"}. הפער: ${i.diffs.join("; ")}`);
   const body = `אריאל, לאוניד שלום,\n\nמצאתי חוסר התאמה בין טבלת הסריאלים של אלי לבין תכנית ההתקנות. הנתונים הנכונים הם לפי התכנית:\n\n${lines.join("\n")}\n\nאשמח שתבדקו ותעדכנו.\nתודה`;
   a.href = `mailto:${GAPS_TO}?subject=${encodeURIComponent(`פערים בסריאלים לכספות (${gaps.length})`)}&body=${encodeURIComponent(body)}`;
 }
