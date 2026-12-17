@@ -386,7 +386,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.57 · 17/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.58 · 17/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -1131,7 +1131,7 @@ $("umForm").addEventListener("submit", async ev => {
 });
 
 /* ---------- gaps email to Brinks (opens your mail app, you press Send) ---------- */
-const GAPS_TO = "Ariel.Zakuta@brinksinc.com;Leonid.Rubinshtein@brinksinc.com";
+const GAPS_TO = "Ariel.Zakuta@brinksinc.com,Leonid.Rubinshtein@brinksinc.com";   // v1.58: comma (RFC 6068). ";" made Outlook on Android see one invalid address
 /* sent state is shared by both users: key gapsmail:<week>, value {sig, at}. New gaps (different sig) turn the button back on. */
 const mailFlags = {}; let mailFlagsLoading = {};
 const gapSig = gaps => gaps.map(i => devNo(i.p.device) || clean(i.p.site)).sort().join(",");
