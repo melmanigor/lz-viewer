@@ -1102,7 +1102,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && is
 
 /* ---------- v1.59: Brinks answered the gaps email with missing safe numbers. Only the owner sees this box.
    The server fills them in automatically and publishes replies:pending {items:[{id, serial, site, date, task, value, from, received, status}]}.
-   status "auto" (taken). Here: swap two numbers of the same site and day, "undo", or "seen" (hide). The server follows it on its next run. ---------- */
+   status "auto" (taken, in the order of the gaps email). Here: "undo" or "seen" (hide). No swap step (איגור, 17/12). The server follows it on its next run. ---------- */
 let repItems = [];
 async function repLoad(){
   if (!isOwner) return;
@@ -1124,11 +1124,9 @@ function repRender(){
   const el = $("rep"), shown = repItems.filter(i => i.status === "auto");
   if (!isOwner || !shown.length){ el.hidden = true; return; }
   const from = [...new Set(shown.map(i => `${i.from} (${i.received})`))].join(", ");
-  const grp = i => `${i.date}|${clean(i.site)}`;
   el.innerHTML = `✉️ <b>נקלט מהתשובה של ${esc(from)} למייל הפערים:</b><ul>` + shown.map(i => {
-    const twin = shown.filter(x => grp(x) === grp(i)).length > 1;
     return `<li><span class="t">${esc(i.site)} · ${esc(i.task || "")} · ${DAYS[toUTC(i.date).getUTCDay()]} ${dm(i.date)} · סריאל <b class="mono">${esc(i.serial)}</b> ← כספת <b class="mono">${esc(i.value)}</b></span>
-      ${twin ? `<button type="button" data-id="${esc(i.id)}" data-a="swap">החלף ביניהם</button>` : ""}<button type="button" data-id="${esc(i.id)}" data-a="undo">בטל</button></li>`;
+      <button type="button" data-id="${esc(i.id)}" data-a="undo">בטל</button></li>`;
   }).join("") + `</ul><div style="margin-top:8px"><button type="button" class="ok" data-a="seen">הבנתי</button></div>`;
   el.hidden = false;
   el.querySelectorAll("button").forEach(b => b.onclick = () => repAct(b.dataset.id, b.dataset.a));
