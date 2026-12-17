@@ -884,7 +884,8 @@ def seen_reply_ids():
 # ================================================================ Brinks replies without an API key (v1.59)
 # Ariel / Leonid answer the gaps email with the missing safe numbers (Leonid, 17/12: a small table "20850001001 / 20850001002").
 # The server finds the numbers, matches them to the gaps "no safe number in Excel or in Eli's table",
-# and publishes them as replies:pending. IGOR approves, rejects or swaps them in the app. Only approved ones are used.
+# and fills them in AUTOMATICALLY (איגור, 17/12: "זה תשובה לפערים"). They are also published as replies:pending,
+# where IGOR sees what was taken and can swap two numbers of the same site or undo.
 SAFE_NO_RE = re.compile(r"(?<![\w/.:-])(\d{11}|\d{5})(?![\w/.:-])")   # מספרי כספת: 5 או 11 ספרות
 REPLIES_KEY = "replies:pending"
 REPLY_PREFIX = re.compile(r"^\s*(?:(?:RE|השב|תשובה)\s*:\s*)+", re.I)
@@ -929,7 +930,7 @@ def proposals_from_reply(r, gaps, used):
         p, e = g["plan"], g["email"]
         out.append({"id": hashlib.sha1(f"{r['id']}|{e['serial']}|{n}".encode()).hexdigest()[:12], "serial": clean(e["serial"]),
                     "site": p["site"], "date": p["date"], "task": p["task"], "value": n,
-                    "from": r["from"], "received": r["received"], "status": "pending"})
+                    "from": r["from"], "received": r["received"], "status": "auto"})
     return out
 
 
@@ -942,13 +943,14 @@ def apply_reply_devices(email_rows):
         for e in email_rows:
             if clean(e.get("serial")) == o.get("serial") and not dev_no(e.get("device")):
                 e["device"] = o["value"]
+                e["device_from_reply"] = True   # כך האפליקציה יודעת שמותר לה להחליף/לבטל אותו
                 n += 1
     if n:
         log(f"  Filled {n} safe numbers from approved Brinks replies")
 
 
 def consume_reply_decisions(email_rows):
-    """מה שאישרת או דחית באפליקציה (replies:pending) נשמר כאן. מה שעוד ממתין נשאר."""
+    """מה שעשית באפליקציה (replies:pending): החלפה בין שני מספרים, ביטול, או "הבנתי" שמסתיר את ההודעה."""
     try:
         cur = viewer_rpc("lz_flag_get", {"p_key": REPLIES_KEY}) or {}
     except Exception as ex:
@@ -962,7 +964,20 @@ def consume_reply_decisions(email_rows):
     old = (dt.date.today() - dt.timedelta(days=14)).isoformat()
     keep = []
     for i in items:
-        if i.get("status") == "ok":
+        if i.get("status") == "auto" and (i.get("date") or "9") >= old:   # נקלט אוטומטית. אם החלפת באפליקציה, המספר מתעדכן
+            cur_o = next((o for o in approved if o.get("field") == "device_by_serial" and o.get("serial") == i["serial"]), None)
+            if cur_o and cur_o.get("value") != i["value"]:
+                log(f"  ⇄ Changed in the app: {i.get('site')} serial {i['serial']} -> safe {i['value']}")
+                cur_o["value"] = i["value"]
+                done = True
+            keep.append(i)
+        elif i.get("status") == "undo":
+            approved = [o for o in approved if not (o.get("field") == "device_by_serial" and o.get("serial") == i["serial"])]
+            log(f"  ↶ Undone in the app: {i.get('site')} serial {i['serial']} (safe {i['value']} removed)")
+            done = True
+        elif i.get("status") in ("seen", "auto"):
+            done = True
+        elif i.get("status") == "ok":
             approved = [o for o in approved if not (o.get("field") == "device_by_serial" and o.get("serial") == i["serial"])]
             approved.append({"field": "device_by_serial", "serial": i["serial"], "value": i["value"], "site": i.get("site"),
                              "date": i.get("date"), "reply_from": i.get("from"), "approved_at": i.get("at") or f"{dt.datetime.now():%d/%m/%Y %H:%M}"})
@@ -996,7 +1011,7 @@ def handle_replies(plan_rows, email_rows, auto):
         pend = (viewer_rpc("lz_flag_get", {"p_key": REPLIES_KEY}) or {}).get("items") or []
     except Exception:
         pend = None
-    taken = {i["serial"] for i in pend or [] if i.get("status") == "pending"}
+    taken = {i["serial"] for i in pend or [] if i.get("status") in ("pending", "auto")}
     new, other, seen = [], [], []
     for r in replies:
         log(f"\n✉ Reply from {r['from']} ({r['received']}):\n{r['text'][:600]}\n")
@@ -1004,7 +1019,7 @@ def handle_replies(plan_rows, email_rows, auto):
         for p in props:
             taken.add(p["serial"])
             used.add(p["value"])
-            log(f"  → {p['site']} ({p['date'][8:]}/{p['date'][5:7]}), serial {p['serial']}: safe {p['value']} (waiting for your approval in the app)")
+            log(f"  → {p['site']} ({p['date'][8:]}/{p['date'][5:7]}), serial {p['serial']}: safe {p['value']} (filled in)")
         if props:
             new += props
         else:
@@ -1012,14 +1027,19 @@ def handle_replies(plan_rows, email_rows, auto):
             continue
         seen.append(r["id"])
     if new:
+        approved = load_overrides()
+        for p in new:
+            approved = [o for o in approved if not (o.get("field") == "device_by_serial" and o.get("serial") == p["serial"])]
+            approved.append({"field": "device_by_serial", "serial": p["serial"], "value": p["value"], "site": p["site"], "date": p["date"],
+                             "reply_from": p["from"], "approved_at": f"auto {dt.datetime.now():%d/%m/%Y %H:%M}"})
+        save_overrides(approved)
         try:
             if pend is None:
                 raise RuntimeError("could not read replies:pending")
             viewer_rpc("lz_flag_set", {"p_key": REPLIES_KEY, "p_value": {"items": pend + new, "updated": f"{dt.datetime.now():%d/%m/%Y %H:%M}"}})
-            notify("לוז התקנות: ברינקס ענו", f"{len(new)} מספרי כספת מחכים לאישור שלך באפליקציה")
+            notify("לוז התקנות: ברינקס ענו", f"{len(new)} מספרי כספת נקלטו מהתשובה. אפשר לבדוק ולהחליף באפליקציה")
         except Exception as ex:
-            log(f"! Publishing the reply for approval failed, will retry: {ex}")
-            seen = []
+            log(f"! Publishing the reply to the app failed (the numbers are in the schedule anyway): {ex}")
     for r in other:
         if not auto and os.environ.get("ANTHROPIC_API_KEY"):
             review_replies([r], gaps)   # שומר בעצמו שהתשובה נקראה
@@ -1333,13 +1353,14 @@ def main():
 
     local = not outlook_available()   # בלי Outlook (למשל בבדיקה): לא מושכים תשובות ולא פותחים טיוטה
 
-    # תשובות של ברינקס למייל הפערים: מספרי כספת חסרים מחכים לאישור שלך באפליקציה, ונכנסים ללוז רק אחרי שאישרת.
+    # תשובות של ברינקס למייל הפערים: מספרי כספת חסרים נכנסים ללוז אוטומטית. באפליקציה אפשר להחליף ביניהם או לבטל.
     if not local and email_rows and VIEWER_CONFIG.exists():
         consume_reply_decisions(email_rows)
     apply_reply_devices(email_rows)
     if not local and plan_path and email_rows:
         try:
             handle_replies(plan_rows, email_rows, args.auto)
+            apply_reply_devices(email_rows)   # מה שנקלט עכשיו נכנס כבר להרצה הזו
         except Exception as ex:
             log(f"! Checking Brinks replies failed: {ex}")
 

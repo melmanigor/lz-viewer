@@ -958,7 +958,7 @@ $("nextW").onclick = () => { pickedDay = null; const w = [...new Set(buildItems(
 
 function fillBySerial(serial, value){
   let n = 0;
-  for (const e of state.email) if (clean(e.serial) === clean(serial) && !devNo(e.device)){ e.device = clean(value); n++; }
+  for (const e of state.email) if (clean(e.serial) === clean(serial) && !devNo(e.device)){ e.device = clean(value); e.device_from_reply = true; n++; }
   return n;
 }
 function boot(){
@@ -1100,9 +1100,9 @@ async function srvLoad(){
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && isOwner){ srvLoad(); repLoad(); } });
 
-/* ---------- v1.59: Brinks answered the gaps email with missing safe numbers. Only the owner approves.
-   The server publishes replies:pending {items:[{id, serial, site, date, task, value, from, received, status}]}.
-   status: pending -> ok / no (set here). The server picks up ok/no on its next run and keeps ok ones for good. ---------- */
+/* ---------- v1.59: Brinks answered the gaps email with missing safe numbers. Only the owner sees this box.
+   The server fills them in automatically and publishes replies:pending {items:[{id, serial, site, date, task, value, from, received, status}]}.
+   status "auto" (taken). Here: swap two numbers of the same site and day, "undo", or "seen" (hide). The server follows it on its next run. ---------- */
 let repItems = [];
 async function repLoad(){
   if (!isOwner) return;
@@ -1111,21 +1111,25 @@ async function repLoad(){
   repItems = (st && st.items) || [];
   repRender(); repApply();
 }
-function repApply(){   // approved but not yet picked up by the server: show it now
+function repApply(){   // what you changed here shows at once, before the server's next run
   let n = 0;
-  for (const i of repItems) if (i.status === "ok") n += fillBySerial(i.serial, i.value);
+  for (const i of repItems) for (const e of state.email) if (clean(e.serial) === clean(i.serial)){
+    const want = (i.status === "auto" || i.status === "ok" || i.status === "seen") ? clean(i.value) : i.status === "undo" ? "" : null;
+    if (want === null || !(e.device_from_reply || !devNo(e.device)) || e.device === want) continue;
+    e.device = want; e.device_from_reply = !!want; n++;
+  }
   if (n && !archiveWeek) render();
 }
 function repRender(){
-  const el = $("rep"), pend = repItems.filter(i => i.status === "pending");
-  if (!isOwner || !pend.length){ el.hidden = true; return; }
-  const from = [...new Set(pend.map(i => `${i.from} (${i.received})`))].join(", ");
+  const el = $("rep"), shown = repItems.filter(i => i.status === "auto");
+  if (!isOwner || !shown.length){ el.hidden = true; return; }
+  const from = [...new Set(shown.map(i => `${i.from} (${i.received})`))].join(", ");
   const grp = i => `${i.date}|${clean(i.site)}`;
-  el.innerHTML = `✉️ <b>${esc(from)} ענה למייל הפערים.</b> לאשר את מספרי הכספת? רק מה שתאשר ייכנס ללוז.<ul>` + pend.map(i => {
-    const twin = pend.filter(x => grp(x) === grp(i)).length > 1;
+  el.innerHTML = `✉️ <b>נקלט מהתשובה של ${esc(from)} למייל הפערים:</b><ul>` + shown.map(i => {
+    const twin = shown.filter(x => grp(x) === grp(i)).length > 1;
     return `<li><span class="t">${esc(i.site)} · ${esc(i.task || "")} · ${DAYS[toUTC(i.date).getUTCDay()]} ${dm(i.date)} · סריאל <b class="mono">${esc(i.serial)}</b> ← כספת <b class="mono">${esc(i.value)}</b></span>
-      <button type="button" class="ok" data-id="${esc(i.id)}" data-a="ok">אשר</button><button type="button" data-id="${esc(i.id)}" data-a="no">דחה</button>${twin ? `<button type="button" data-id="${esc(i.id)}" data-a="swap">החלף ביניהם</button>` : ""}</li>`;
-  }).join("") + "</ul>";
+      ${twin ? `<button type="button" data-id="${esc(i.id)}" data-a="swap">החלף ביניהם</button>` : ""}<button type="button" data-id="${esc(i.id)}" data-a="undo">בטל</button></li>`;
+  }).join("") + `</ul><div style="margin-top:8px"><button type="button" class="ok" data-a="seen">הבנתי</button></div>`;
   el.hidden = false;
   el.querySelectorAll("button").forEach(b => b.onclick = () => repAct(b.dataset.id, b.dataset.a));
 }
@@ -1134,16 +1138,17 @@ async function repAct(id, a){
   let st = null;
   try{ st = await rpc("lz_flag_get", { p_token: getToken(), p_key: "replies:pending" }); }catch{}
   const items = (st && st.items) || repItems, it = items.find(i => i.id === id);
-  if (!it || it.status !== "pending"){ repItems = items; repRender(); return; }
-  if (a === "swap"){   // the numbers of the same site and day, the other way round
-    const g = items.filter(i => i.status === "pending" && i.date === it.date && clean(i.site) === clean(it.site));
+  if (a === "seen") items.forEach(i => { if (i.status === "auto") i.status = "seen"; });
+  else if (!it || it.status !== "auto"){ repItems = items; repRender(); return; }
+  else if (a === "swap"){   // the numbers of the same site and day, the other way round
+    const g = items.filter(i => i.status === "auto" && i.date === it.date && clean(i.site) === clean(it.site));
     const vals = g.map(i => i.value); g.forEach((i, k) => i.value = vals[(k + 1) % vals.length]);
-  } else { it.status = a; it.at = new Date().toLocaleString("he-IL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", ""); }
+  } else it.status = "undo";
   try{
     await rpc("lz_flag_set", { p_token: getToken(), p_key: "replies:pending", p_value: { ...(st || {}), items } });
-    repItems = items; repRender();
-    if (a === "ok"){ repApply(); toast("אושר. מספר הכספת נכנס ללוז"); }
-    else if (a === "no") toast("נדחה. הלוז נשאר לפי האקסל");
+    repItems = items; repRender(); repApply();
+    if (a === "swap") toast("הוחלף. הלוז מעודכן");
+    else if (a === "undo") toast("בוטל. אין מספר כספת למשימה הזו");
   }catch{ toast("לא הצלחתי לשמור. נסה שוב"); repRender(); }
 }
 function umMsg(t, cls){ const m = $("umMsg"); m.textContent = t || ""; m.className = "um-msg" + (cls ? " " + cls : ""); }
