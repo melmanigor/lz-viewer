@@ -386,7 +386,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.56 · 12/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.57 · 17/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -551,6 +551,7 @@ function compare(p, e){
   if (p.date !== e.date && !moved(p)) d.push(`יום שונה: בתכנית ${dayLbl(p.date)}, במייל ${dayLbl(e.date)}`);
   if (devNo(e.device) && devNo(p.device) && devNo(p.device) !== devNo(e.device)) d.push(`מספר כספת שונה: בתכנית ${p.device || "—"}, במייל ${e.device}`);
   if (!devNo(e.device) && devNo(p.device)) d.push(`מספר כספת חסר בטבלת הסריאלים (לפי האקסל: ${p.device})`);
+  if (!devNo(e.device) && !devNo(p.device)) d.push("חסר מספר כספת: אין מספר כספת לא באקסל ולא בטבלה של אלי");   // v1.57: פער, לא תואם
   return d;
 }
 function buildItems(){
@@ -575,7 +576,7 @@ function buildItems(){
   const emailWeeks = new Set(state.email.map(e => weekOf(e.date)));   // באקסל ולא במייל של אותו שבוע: נשאר באותו יום ומסומן
   plan.forEach((p,i) => { if (used.has(i)) return;
     const missing = emailWeeks.has(weekOf(p.date));
-    items.push({ date: p.date, team: p.team, order: p.order, p, e: null, diffs: missing ? ["לא מופיע במייל הסריאלים. נוסף מהאקסל לאותו יום"] : [], status: missing ? "missing" : "pending" }); });
+    items.push({ date: p.date, team: p.team, order: p.order, p, e: null, diffs: missing ? ["לא מופיע במייל הסריאלים. נוסף מהאקסל לאותו יום"].concat(devNo(p.device) ? [] : ["חסר מספר כספת גם באקסל"]) : [], status: missing ? "missing" : "pending" }); });
   return items;
 }
 const itemTask = it => (it.p || it.e).task;
@@ -1150,7 +1151,7 @@ function updateMail(){
   a.setAttribute("aria-disabled", sent ? "true" : "false");
   a.textContent = sent ? `מייל פערים נשלח ${new Date(f.at).toLocaleDateString("he-IL",{day:"numeric",month:"numeric"})} ${new Date(f.at).toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"})}` : "הכן מייל פערים לברינקס";
   a.dataset.sig = gapSig(gaps);
-  const lines = gaps.map(i => `- ${i.p.site} (${i.p.task}), לפי התכנית: יום ${DAYS[toUTC(i.p.date).getUTCDay()]} ${dm(i.p.date)}, כספת ${i.p.device}. הפער: ${i.diffs.join("; ")}`);
+  const lines = gaps.map(i => `- ${i.p.site} (${i.p.task}), לפי התכנית: יום ${DAYS[toUTC(i.p.date).getUTCDay()]} ${dm(i.p.date)}, כספת ${i.p.device || "—"}. הפער: ${i.diffs.join("; ")}`);
   const body = `אריאל, לאוניד שלום,\n\nמצאתי חוסר התאמה בין טבלת הסריאלים של אלי לבין תכנית ההתקנות. הנתונים הנכונים הם לפי התכנית:\n\n${lines.join("\n")}\n\nאשמח שתבדקו ותעדכנו.\nתודה`;
   a.href = `mailto:${GAPS_TO}?subject=${encodeURIComponent(`פערים בסריאלים לכספות (${gaps.length})`)}&body=${encodeURIComponent(body)}`;
 }

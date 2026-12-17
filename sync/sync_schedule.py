@@ -669,8 +669,9 @@ def find_gaps(plan_rows, email_rows):
         dev_diff = bool(dn and dev_no(p["device"]) and dev_no(p["device"]) != dn)
         day_diff = p["date"] != e["date"] and not moved(p)
         no_dev = bool(not dn and dev_no(p["device"]))   # חסר בטבלת הסריאלים: מושלם מהאקסל, אבל מדווח
-        if dev_diff or day_diff or no_dev:
-            gaps.append({"plan": p, "email": e, "dev": dev_diff, "day": day_diff, "nodev": no_dev})
+        no_dev_both = not dn and not dev_no(p["device"])   # אין מספר כספת בשום מקום: פער
+        if dev_diff or day_diff or no_dev or no_dev_both:
+            gaps.append({"plan": p, "email": e, "dev": dev_diff, "day": day_diff, "nodev": no_dev, "nodev_both": no_dev_both})
     # באקסל ולא במייל הסריאלים (באותו שבוע): ברינקס צריכים לאשר
     matched = {pi for pi, _ in pairs if pi >= 0}
     weeks = {week_of(e["date"]) for e in email_rows if e.get("date")}
@@ -697,10 +698,12 @@ def gaps_email_html(gaps):
             what.append(f"יום: אצלכם {day_label(e['date'])}, בתכנית {day_label(p['date'])}")
         if g.get("nodev"):
             what.append(f"מספר כספת חסר בטבלת הסריאלים. לפי התכנית: {html.escape(p['device'])}")
+        if g.get("nodev_both"):
+            what.append("חסר מספר כספת: לא מופיע בתכנית וגם לא בטבלת הסריאלים")
         if g.get("missing"):
             what.append("חוסר התאמה: המשימה בתכנית, אבל לא מופיעה בטבלת הסריאלים של אלי")
         rows += (f"<tr><td {td}>{html.escape(p['site'])}</td><td {td}>{html.escape(p['task'])}</td>"
-                 f"<td {td}>{day_label(p['date'])}</td><td {td}>{html.escape(p['device'])}</td>"
+                 f"<td {td}>{day_label(p['date'])}</td><td {td}>{html.escape(p['device'] or '—')}</td>"
                  f"<td {td}>{html.escape(clean(e.get('serial')))}</td><td {td}>{'<br>'.join(what)}</td></tr>")
     return (f'<div dir="rtl" style="font-family:Arial,sans-serif;font-size:11pt">'
             f"<p>אריאל, לאוניד שלום,</p><p>מצאתי חוסר התאמה בין טבלת הסריאלים של אלי לבין תכנית ההתקנות. "
@@ -1284,7 +1287,8 @@ def main():
             log(f"! Found {len(gaps)} gaps:")
             for g in gaps:
                 log(f"   - {g['plan']['site']}" + (" | different safe number" if g["dev"] else "") + (" | different day" if g["day"] else "")
-                    + (" | missing in serials email" if g.get("missing") else "") + (" | safe number missing in table" if g.get("nodev") else ""))
+                    + (" | missing in serials email" if g.get("missing") else "") + (" | safe number missing in table" if g.get("nodev") else "")
+                    + (" | no safe number in Excel or table" if g.get("nodev_both") else ""))
             names = ", ".join(g["plan"]["site"] for g in gaps[:3]) + ("…" if len(gaps) > 3 else "")
             notify(f"לוז התקנות: {len(gaps)} פערים מול ברינקס", names)
             if args.auto:
