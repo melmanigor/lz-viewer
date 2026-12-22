@@ -346,6 +346,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
   <form class="panel" id="login" hidden autocomplete="on">
     <h2>כניסה</h2>
     <p class="note" style="margin:0">נכנסים פעם אחת, והטלפון זוכר אותך.</p>
+    <p class="note" id="lout" style="margin:0" hidden></p>
     <label class="lf">שם משתמש<input id="lu" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
     <label class="lf">סיסמה<input id="lp" type="password" autocomplete="current-password" required></label>
     <button class="btn primary" type="submit" id="lbtn">כניסה</button>
@@ -396,7 +397,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.61 · 22/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.62 · 22/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -1021,7 +1022,7 @@ async function load(){
   const msg = $("vmsg");
   const token = getToken();
   if (!token){ showLogin(); return; }
-  document.body.classList.remove("out"); $("login").hidden = true; checkOwner();
+  document.body.classList.remove("out"); $("login").hidden = true; keepStorage(); checkOwner();
   msg.textContent = "טוען את הלוז…"; msg.hidden = false;
   try{
     const r = await fetch(SB_URL + "/rest/v1/rpc/lz_get", { method: "POST",
@@ -1041,9 +1042,15 @@ async function load(){
     repApply(); loadWeeks(); eilatPopup(); safesStart(); fillFromArchive();
   }catch(e){ msg.textContent = "אין חיבור כרגע. נסה לרענן בעוד רגע."; }
 }
+// ask the browser not to evict the saved login when the phone is low on space
+function keepStorage(){ try{ navigator.storage?.persist?.().catch(() => {}); }catch{} }
 function showLogin(err){
   document.body.classList.add("out"); $("login").hidden = false; $("vmsg").hidden = true;
   $("lerr").hidden = !err; $("lerr").textContent = err || "";
+  // tells a real logout apart from a phone that erased the saved login
+  const at = store.get("loggedOutAt", 0);
+  $("lout").hidden = !at;
+  if (at) $("lout").textContent = "יצאת בלחיצה על \"יציאה\" ב-" + new Date(at).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }) + ".";
   setTimeout(() => $("lu").focus(), 0);
 }
 $("login").addEventListener("submit", async ev => {
@@ -1055,11 +1062,14 @@ $("login").addEventListener("submit", async ev => {
     if (!r.ok) throw new Error(r.status);
     const tok = await r.json();
     if (!tok){ showLogin("שם המשתמש או הסיסמה לא נכונים."); return; }
-    store.set("viewerToken", tok); $("lp").value = ""; load();
+    store.set("viewerToken", tok); store.set("loggedOutAt", 0); keepStorage(); $("lp").value = ""; load();
   }catch(e){ showLogin("אין חיבור כרגע. נסה שוב."); }
   finally{ b.disabled = false; b.textContent = "כניסה"; }
 });
-$("logout").onclick = () => { $("usersBtn").hidden = true; isOwner = false; clearTimeout(srvTimer); $("srv").hidden = true; $("rep").hidden = true; repItems = []; store.set("viewerToken", ""); history.replaceState(null, "", location.pathname); showLogin(); };
+$("logout").onclick = () => {
+  if (!confirm("לצאת מהמשתמש?\nבפעם הבאה תצטרך להקליד סיסמה. כדי רק לסגור את האפליקציה אין צורך ללחוץ יציאה.")) return;
+  store.set("loggedOutAt", Date.now());
+  $("usersBtn").hidden = true; isOwner = false; clearTimeout(srvTimer); $("srv").hidden = true; $("rep").hidden = true; repItems = []; store.set("viewerToken", ""); history.replaceState(null, "", location.pathname); showLogin(); };
 
 /* ---------- user management (only igor sees it; the server checks it too) ---------- */
 async function umCall(name, body){
