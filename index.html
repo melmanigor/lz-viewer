@@ -396,7 +396,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.60 · 22/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.61 · 22/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -785,7 +785,8 @@ async function safesStart(){
     const [{ initializeApp }, fs, { getAuth, signInAnonymously }] = await Promise.all([
       import(FB + "firebase-app.js"), import(FB + "firebase-firestore.js"), import(FB + "firebase-auth.js")]);
     const app = initializeApp(SAFES_CFG, "safes");
-    await signInAnonymously(getAuth(app));
+    safes.auth = getAuth(app);
+    await signInAnonymously(safes.auth);
     safes.fs = fs; safes.db = fs.getFirestore(app);
     fs.onSnapshot(fs.collection(safes.db, "safes"), snap => {
       const m = new Map();
@@ -832,14 +833,28 @@ async function safesDispatch(b){
     toast("הכספת יצאה מהמלאי ב-SAFES");
   }catch(e){ b.disabled = false; delete b.dataset.armed; b.textContent = "✔ הותקן · הוצא מ-SAFES"; toast("לא הצלחתי לעדכן את SAFES. נסה שוב."); }
 }
-// Is this serial already in active SAFES stock? Asked from the server, not from the loaded list, which can be stale.
-async function safesInStock(serial, exceptId){
-  const fs = safes.fs, k = normSerial(serial).replace(/^0+/, "");
-  let tm; const late = new Promise((_, no) => { tm = setTimeout(() => no(new Error("timeout")), 15000); });
-  try{
-    const snap = await Promise.race([fs.getDocsFromServer(fs.query(fs.collection(safes.db, "safes"), fs.where("isArchived", "==", false))), late]);
-    return snap.docs.some(d => d.id !== exceptId && normSerial(d.data().serialNumber).replace(/^0+/, "") === k);
-  }finally{ clearTimeout(tm); }
+// Asked from the server, not from the loaded list, which can be stale.
+const serialKey = s => normSerial(s).replace(/^0+/, "") || encodeURIComponent(String(s || "").trim());
+async function safesServerDocs(){   // plain REST read: a read over the live Firestore connection can hang when several safes are saved together
+  const r = await fetch(`https://firestore.googleapis.com/v1/projects/${SAFES_CFG.projectId}/databases/(default)/documents:runQuery`, {
+    method: "POST", cache: "no-store", signal: AbortSignal.timeout(15000),
+    headers: { Authorization: "Bearer " + await safes.auth.currentUser.getIdToken(), "Content-Type": "application/json" },
+    body: JSON.stringify({ structuredQuery: { from: [{ collectionId: "safes" }], select: { fields: [{ fieldPath: "serialNumber" }, { fieldPath: "isArchived" }] } } }) });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return (await r.json()).filter(x => x.document).map(({ document: d }) => { const f = d.fields || {}, sn = f.serialNumber || {};
+    return { id: d.name.split("/").pop(), serialNumber: sn.stringValue ?? sn.integerValue ?? "", isArchived: !!(f.isArchived && f.isArchived.booleanValue) }; });
+}
+const safesActiveIn = (docs, serial, exceptId) => docs.some(d => d.id !== exceptId && !d.isArchived && serialKey(d.serialNumber) === serialKey(serial));
+const safesInStock = async (serial, exceptId) => safesActiveIn(await safesServerDocs(), serial, exceptId);
+// The record id comes from the serial, so two devices saving one serial at the same moment hit the same record and only one wins.
+// The SAFES app (safes-inventory) has the same rule. Change both together.
+async function safesAddOnce(data){
+  const fs = safes.fs, docs = await safesServerDocs();
+  if (safesActiveIn(docs, data.serialNumber)) return false;
+  const ids = new Set(docs.map(d => d.id)), key = serialKey(data.serialNumber);
+  let n = 1; while (ids.has(`sn_${key}_${n}`)) n++;
+  const ref = fs.doc(safes.db, "safes", `sn_${key}_${n}`);
+  return fs.runTransaction(safes.db, async tx => { if ((await tx.get(ref)).exists()) return false; tx.set(ref, data); return true; });
 }
 async function safesUndo(b){
   b.disabled = true;
@@ -880,13 +895,14 @@ $("adOk").onclick = async () => {
   $("adOk").disabled = true; $("adOk").textContent = "מוסיף…";
   try{
     const fs = safes.fs;
-    if (await safesInStock(addCur.serial)){ $("addModal").hidden = true; addCur = null; return toast("הכספת כבר במלאי SAFES"); }
-    await fs.addDoc(fs.collection(safes.db, "safes"), { serialNumber: addCur.serial.trim(), safeType,
+    const added = await safesAddOnce({ serialNumber: addCur.serial.trim(), safeType,
       originStatus: prev ? "returned" : "new", customerName: prev ? prev.outgoingCustomer || "" : "", safeNumber: prev ? prev.outgoingSafeNumber || "" : "",
       safeConditionNotes: "נקלט מהלוז", hasIturan: false, ituranStatus: "none", hasKnockLock: knock === "installed", knockLockStatus: knock,
       incomingImageUrl: null, isArchived: false, timestamp: fs.serverTimestamp(), addedFrom: "lz",
       ...(out ? { isArchived: true, dispatchedAt: fs.serverTimestamp(), dispatchType: "customer", outgoingCustomer: addCur.site, outgoingSafeNumber: addCur.safe, dispatchedFrom: "lz" } : {}) });
-    $("addModal").hidden = true; addCur = null; toast(out ? "הכספת נרשמה ב-SAFES ויצאה ללקוח" : "הכספת נוספה למלאי SAFES");
+    $("addModal").hidden = true; addCur = null;
+    if (!added) return toast("הכספת כבר במלאי SAFES");
+    toast(out ? "הכספת נרשמה ב-SAFES ויצאה ללקוח" : "הכספת נוספה למלאי SAFES");
   }catch(e){ $("adOk").disabled = false; $("adOk").textContent = "הוסף למלאי"; toast("לא הצלחתי להוסיף ל-SAFES. נסה שוב."); }
 };
 /* Sunday stock check (איגור, 7/12/2026): a safe of this week whose serial is not in SAFES stock
