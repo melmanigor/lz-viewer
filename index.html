@@ -396,7 +396,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.59 · 17/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.60 · 22/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -832,9 +832,20 @@ async function safesDispatch(b){
     toast("הכספת יצאה מהמלאי ב-SAFES");
   }catch(e){ b.disabled = false; delete b.dataset.armed; b.textContent = "✔ הותקן · הוצא מ-SAFES"; toast("לא הצלחתי לעדכן את SAFES. נסה שוב."); }
 }
+// Is this serial already in active SAFES stock? Asked from the server, not from the loaded list, which can be stale.
+async function safesInStock(serial, exceptId){
+  const fs = safes.fs, k = normSerial(serial).replace(/^0+/, "");
+  let tm; const late = new Promise((_, no) => { tm = setTimeout(() => no(new Error("timeout")), 15000); });
+  try{
+    const snap = await Promise.race([fs.getDocsFromServer(fs.query(fs.collection(safes.db, "safes"), fs.where("isArchived", "==", false))), late]);
+    return snap.docs.some(d => d.id !== exceptId && normSerial(d.data().serialNumber).replace(/^0+/, "") === k);
+  }finally{ clearTimeout(tm); }
+}
 async function safesUndo(b){
   b.disabled = true;
-  try{ const fs = safes.fs; await fs.updateDoc(fs.doc(safes.db, "safes", b.dataset.id), { isArchived: false, dispatchedAt: null, dispatchedFrom: null }); toast("הכספת חזרה למלאי ב-SAFES"); }
+  try{ const fs = safes.fs, cur = [...safes.bySerial.values()].flat().find(d => d.id === b.dataset.id);
+    if (cur && await safesInStock(cur.serialNumber, cur.id)){ b.disabled = false; return toast("הסריאל כבר במלאי SAFES, אי אפשר להחזיר אותו פעם שנייה"); }
+    await fs.updateDoc(fs.doc(safes.db, "safes", b.dataset.id), { isArchived: false, dispatchedAt: null, dispatchedFrom: null }); toast("הכספת חזרה למלאי ב-SAFES"); }
   catch(e){ b.disabled = false; toast("לא הצלחתי לעדכן את SAFES. נסה שוב."); }
 }
 /* Add to SAFES (איגור, 8/12/2026): a schedule safe whose serial is not in SAFES stock is received into stock
@@ -852,7 +863,8 @@ function safesAddOpen(b){
   $("adP").innerHTML = `סריאל <b class="mono">${esc(addCur.serial)}</b><br>${esc(addCur.site)}${addCur.safe ? " · כספת " + esc(addCur.safe) : ""}`;
   $("adType").value = safeTypeOf(b.dataset.model); $("adKnock").checked = false;
   $("adKnockW").hidden = !isSdm($("adType").value); $("adOk").disabled = false;
-  $("adOut").checked = !!b.dataset.date && b.dataset.date <= todayYmd();   // task day already here: most likely installed $("adOk").textContent = "הוסף למלאי";
+  $("adOut").checked = !!b.dataset.date && b.dataset.date <= todayYmd();   // task day already here: most likely installed
+  $("adOk").textContent = "הוסף למלאי";
   $("stockModal").hidden = true; $("addModal").hidden = false; $("adOk").focus();
 }
 $("adType").onchange = () => { $("adKnockW").hidden = !isSdm($("adType").value); };
@@ -868,6 +880,7 @@ $("adOk").onclick = async () => {
   $("adOk").disabled = true; $("adOk").textContent = "מוסיף…";
   try{
     const fs = safes.fs;
+    if (await safesInStock(addCur.serial)){ $("addModal").hidden = true; addCur = null; return toast("הכספת כבר במלאי SAFES"); }
     await fs.addDoc(fs.collection(safes.db, "safes"), { serialNumber: addCur.serial.trim(), safeType,
       originStatus: prev ? "returned" : "new", customerName: prev ? prev.outgoingCustomer || "" : "", safeNumber: prev ? prev.outgoingSafeNumber || "" : "",
       safeConditionNotes: "נקלט מהלוז", hasIturan: false, ituranStatus: "none", hasKnockLock: knock === "installed", knockLockStatus: knock,
