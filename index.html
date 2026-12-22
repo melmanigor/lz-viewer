@@ -40,6 +40,13 @@
 .addform label{display:grid;gap:4px;font-weight:700}
 .addform .chk{display:flex;gap:8px;align-items:center}
 .addform select{font:inherit;padding:8px;border-radius:10px;border:1px solid #cbd5e1}
+.addform .knockq{margin:0;padding:10px 12px 12px;border:2px solid #2563eb;border-radius:12px}
+.addform .knockq legend{font-weight:800;padding:0 6px}
+.addform .knockq div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.addform .knockq label{display:flex;gap:8px;align-items:center;justify-content:center;min-height:44px;border:1px solid #cbd5e1;border-radius:10px;cursor:pointer}
+.addform .knockq label:has(input:checked){border-color:#2563eb;box-shadow:inset 0 0 0 1px #2563eb}
+.addform .knocknote{margin:0;font-weight:600}
+.addform .knockq[hidden],.addform .knocknote[hidden]{display:none}
 .addbtns{display:flex;gap:8px}
 .sfundo{font:inherit;font-size:.75rem;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;opacity:.7;padding:0}
 .card.done{opacity:.8}
@@ -206,7 +213,7 @@ th{color:var(--muted);font-weight:500;font-size:.8rem}
 .rep button:disabled{opacity:.5}
 @media (prefers-color-scheme: dark){.rep{background:#13203d;color:#cfe0ff}.rep button{background:#1b2a4a}.rep li{border-color:rgba(255,255,255,.1)}}
 @media (prefers-color-scheme: dark){.srv.ok{background:#12301d;color:#bdf0cc}.srv.bad{background:#3a1212;color:#ffd0d0}.srv code{background:rgba(255,255,255,.1)}}
-.toast{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:8px;font-size:.9rem}
+.toast{direction:rtl;z-index:60;position:fixed;bottom:calc(16px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:8px;font-size:.9rem}
 #login{max-width:420px;width:100%;margin:8vh auto 0;align-self:center}
 @media (max-width:600px){#login{margin-top:4vh;padding:20px}#login h2{font-size:1.4rem}.lf{font-size:1rem}.lf input{font-size:16px;padding:12px}#lbtn{font-size:1.05rem;padding:12px}}
 body.out header.top{justify-content:center;text-align:center}
@@ -260,9 +267,9 @@ body.out .intake,body.out #pubBar,body.out #archive,body.out #arcBar{display:non
 body.out .srch{display:none!important}
 
 /* ---- polish layer ---- */
-body.out #eilat,body.out #eilatModal,body.out #stockwarn,body.out #stockModal,body.out #addModal,body.out #pubBar,body.out #arcBar,body.out .intake{display:none!important}
+body.out #eilat,body.out #eilatModal,body.out #stockwarn,body.out #stockModal,body.out #addModal,body.out #knockModal,body.out #pubBar,body.out #arcBar,body.out .intake{display:none!important}
 .modal-bg{position:fixed;inset:0;background:rgba(10,20,18,.55);display:grid;place-items:center;padding:16px;z-index:50}
-.modal{background:var(--surface);color:var(--ink);border-radius:20px;padding:24px 22px;max-width:420px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.3);border-top:6px solid #e0a100;text-align:center}
+.modal{direction:rtl;background:var(--surface);color:var(--ink);border-radius:20px;padding:24px 22px;max-width:420px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.3);border-top:6px solid #e0a100;text-align:center}
 .modal-ic{font-size:2.4rem;line-height:1}
 .modal h2{margin:8px 0 10px;font-size:1.2rem}
 .modal ul{text-align:start;margin:0 0 16px;padding-inline-start:20px;line-height:1.7}
@@ -397,7 +404,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.62 · 22/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.63 · 22/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -420,9 +427,14 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
 <div class="modal-bg" id="addModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="adT">
   <div class="modal-ic" aria-hidden="true">📦</div><h2 id="adT">להוסיף את הכספת למלאי SAFES?</h2><p id="adP"></p>
   <div class="addform"><label>סוג כספת<select id="adType"><option value="">בחר סוג…</option><option>SDM-100</option><option>SDM-500</option><option>SUMMIT</option><option>CD-SMALL (CDS)</option><option>CD-5</option><option>CD-7</option><option>XL</option></select></label>
-  <label class="chk" id="adKnockW"><input type="checkbox" id="adKnock"> מנעול נקישות מותקן</label>
+  <fieldset class="knockq" id="adKnockW"><legend>האם יש לכספת מנעול נקישות?</legend>
+    <div><label><input type="radio" name="adKnock" value="yes"> כן, יש</label><label><input type="radio" name="adKnock" value="no"> לא, אין</label></div></fieldset>
+  <p class="knocknote" id="adKnockNote" role="status" hidden>בלי מנעול נקישות אי אפשר להוציא את הכספת ללקוח. היא תיכנס למלאי ותסומן ב-SAFES כמחכה למנעול.</p>
   <label class="chk"><input type="checkbox" id="adOut"> הכספת כבר הותקנה אצל הלקוח (לרשום ב-SAFES כיצאה)</label></div>
   <div class="addbtns"><button class="btn primary" id="adOk" type="button">הוסף למלאי</button><button class="btn" id="adNo" type="button">ביטול</button></div></div></div>
+<div class="modal-bg" id="knockModal" hidden><div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="knT" aria-describedby="knP">
+  <div class="modal-ic" aria-hidden="true">⚠️</div><h2 id="knT">אין מנעול נקישות בכספת</h2><p id="knP"></p>
+  <button class="btn primary" id="knOk" type="button">הבנתי</button></div></div>
 <div class="modal-bg" id="eilatModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="emT">
   <div class="modal-ic" aria-hidden="true">🔔</div><h2 id="emT"></h2><ul id="emL"></ul>
   <button class="btn primary" id="emOk" type="button">הבנתי</button></div></div>
@@ -821,11 +833,12 @@ function safesRow(it, src, safeNo){
   return { done: false, html: `<button type="button" class="sfdone" data-id="${esc(r.doc.id)}" data-site="${esc(src.site)}" data-safe="${esc(safeNo === "—" ? "" : safeNo)}">✔ הותקן · הוצא מ-SAFES</button>` };
 }
 async function safesDispatch(b){
+  const doc = [...safes.bySerial.values()].flat().find(d => d.id === b.dataset.id);
+  if (doc && isSdm(doc.safeType) && !doc.hasKnockLock){   // איגור, 22/12/2026: a clear alert on the first tap, before any confirmation
+    $("knP").innerHTML = `סריאל <b class="mono">${esc(doc.serialNumber)}</b> · ${esc(doc.safeType)}<br>${esc(b.dataset.site)}<br><br>הכספת לא הוצאה. אחרי שמתקינים מנעול, סמן אותו ב-SAFES ואז אפשר להוציא.`;
+    $("knockModal").hidden = false; $("knOk").focus(); return; }
   if (!b.dataset.armed){ b.dataset.armed = "1"; const was = b.textContent; b.textContent = "לחץ שוב לאישור";
     setTimeout(() => { if (b.isConnected && b.dataset.armed){ delete b.dataset.armed; b.textContent = was; } }, 4000); return; }
-  const doc = [...safes.bySerial.values()].flat().find(d => d.id === b.dataset.id);
-  if (doc && (doc.safeType === "SDM-100" || doc.safeType === "SDM-500") && !doc.hasKnockLock){
-    toast("אין להוציא כספת מדגם זה בלי מנעול נקישות. סמן אותו קודם ב-SAFES."); delete b.dataset.armed; b.textContent = "✔ הותקן · הוצא מ-SAFES"; return; }
   b.disabled = true; b.textContent = "מעדכן…";
   try{
     const fs = safes.fs;
@@ -873,26 +886,40 @@ const safeTypeOf = m => (SAFE_TYPES.find(([re]) => re.test(String(m || ""))) || 
 const addBtn = (serial, model, site, safeNo, date) => `<button type="button" class="sfadd" data-date="${esc(date || "")}" data-serial="${esc(serial)}" data-model="${esc(model || "")}" data-site="${esc(site || "")}" data-safe="${esc(safeNo === "—" ? "" : safeNo || "")}">＋ הוסף למלאי SAFES</button>`;
 let addCur = null;
 const isSdm = t => t === "SDM-100" || t === "SDM-500";
+/* Knock lock (איגור, 22/12/2026): adding an SDM safe always asks yes/no, with no default answer. SAFES keeps a knock lock only
+   for SDM and never lets one out without it, so "no" turns off the "already installed" checkbox. */
+const knockAns = () => (document.querySelector('input[name="adKnock"]:checked') || {}).value || "";
+function knockSync(){
+  const sdm = isSdm($("adType").value), no = sdm && knockAns() === "no", o = $("adOut");
+  $("adKnockW").hidden = !sdm; $("adKnockNote").hidden = !no;
+  if (no && !o.disabled){ o.dataset.was = o.checked ? "1" : ""; o.checked = false; o.disabled = true; }
+  else if (!no && o.disabled){ o.disabled = false; o.checked = o.dataset.was === "1"; }
+}
 function safesAddOpen(b){
   if (!safes.ready) return toast("אין חיבור ל-SAFES");
   addCur = { serial: b.dataset.serial, site: b.dataset.site, safe: b.dataset.safe };
   $("adP").innerHTML = `סריאל <b class="mono">${esc(addCur.serial)}</b><br>${esc(addCur.site)}${addCur.safe ? " · כספת " + esc(addCur.safe) : ""}`;
-  $("adType").value = safeTypeOf(b.dataset.model); $("adKnock").checked = false;
-  $("adKnockW").hidden = !isSdm($("adType").value); $("adOk").disabled = false;
+  $("adType").value = safeTypeOf(b.dataset.model); document.querySelectorAll('input[name="adKnock"]').forEach(x => x.checked = false);
+  $("adOut").disabled = false; $("adOk").disabled = false;
   $("adOut").checked = !!b.dataset.date && b.dataset.date <= todayYmd();   // task day already here: most likely installed
+  knockSync();
   $("adOk").textContent = "הוסף למלאי";
   $("stockModal").hidden = true; $("addModal").hidden = false; $("adOk").focus();
 }
-$("adType").onchange = () => { $("adKnockW").hidden = !isSdm($("adType").value); };
+$("adType").onchange = knockSync;
+$("adKnockW").onchange = knockSync;
+$("knOk").onclick = () => { $("knockModal").hidden = true; };
+$("knockModal").addEventListener("click", e => { if (e.target.id === "knockModal") $("knOk").onclick(); });
 $("adNo").onclick = () => { $("addModal").hidden = true; addCur = null; };
 $("addModal").addEventListener("click", e => { if (e.target.id === "addModal") $("adNo").onclick(); });
 $("adOk").onclick = async () => {
   if (!addCur) return;
   const safeType = $("adType").value; if (!safeType) return toast("בחר סוג כספת");
+  if (isSdm(safeType) && !knockAns()){ document.querySelector('input[name="adKnock"]').focus(); return toast("ענה: האם יש לכספת מנעול נקישות?"); }
   const k = normSerial(addCur.serial), docs = safes.bySerial.get(k) || safes.bySerial.get(k.replace(/^0+/, "")) || [];
   if (docs.some(d => d.isArchived === false)){ $("addModal").hidden = true; return toast("הכספת כבר במלאי SAFES"); }
   const prev = docs.filter(d => d.isArchived && d.dispatchType !== "destruction").sort((a,b) => tsMs(b.dispatchedAt) - tsMs(a.dispatchedAt))[0];
-  const knock = isSdm(safeType) ? ($("adKnock").checked ? "installed" : "pending") : "none", out = $("adOut").checked;
+  const knock = isSdm(safeType) ? (knockAns() === "yes" ? "installed" : "pending") : "none", out = $("adOut").checked;
   $("adOk").disabled = true; $("adOk").textContent = "מוסיף…";
   try{
     const fs = safes.fs;
@@ -940,7 +967,7 @@ function stockPopup(){   // Sunday only, once per app opening, after login
 }
 $("skOk").onclick = () => { $("stockModal").hidden = true; if (stockSig) store.set("stockSeen", stockSig); };
 $("stockModal").addEventListener("click", e => { if (e.target.id === "stockModal") $("stockModal").hidden = true; });
-document.addEventListener("keydown", e => { if (e.key === "Escape"){ $("stockModal").hidden = true; $("addModal").hidden = true; } });
+document.addEventListener("keydown", e => { if (e.key === "Escape"){ $("stockModal").hidden = true; $("addModal").hidden = true; $("knockModal").hidden = true; } });
 document.addEventListener("click", e => { const a = e.target.closest(".sfadd"); if (a) return safesAddOpen(a); const d = e.target.closest(".sfdone"); if (d) return safesDispatch(d); const u = e.target.closest(".sfundo"); if (u) safesUndo(u); });
 
 function toast(msg){ const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2200); }
