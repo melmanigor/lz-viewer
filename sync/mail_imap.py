@@ -220,6 +220,7 @@ class Attachment:
     def __init__(self, part):
         self._part = part
         self.FileName = part.get_filename() or ""
+        self.ContentId = str(part.get("Content-ID") or "").strip().strip("<>")   # תמונה בתוך גוף המייל: <img src="cid:...">
 
     def SaveAsFile(self, path):
         data = self._part.get_payload(decode=True) or b""
@@ -333,6 +334,17 @@ class Mail:
                 parts = [p for p in self._full().walk() if not p.is_multipart() and p.get_filename()]
                 self._atts = Attachments(Attachment(p) for p in parts)
         return self._atts
+
+    @property
+    def InlineImages(self):
+        """כל התמונות במייל, גם כשהשרת מסמן שאין קבצים מצורפים (תמונות שהודבקו בגוף המייל) וגם בלי שם קובץ."""
+        out = []
+        for p in self._full().walk():
+            if p.get_content_maintype() == "image":
+                a = Attachment(p)
+                a.FileName = a.FileName or f"image.{p.get_content_subtype()}"
+                out.append(a)
+        return Attachments(out)
 
 
 class Items:
