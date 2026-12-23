@@ -460,6 +460,10 @@ class OutMail:
         msg["Subject"] = self.Subject
         msg["Date"] = email.utils.formatdate(localtime=True)
         msg["Message-ID"] = email.utils.make_msgid()
+        reply_to = getattr(self, "InReplyTo", "")   # תשובה באותו שרשור
+        if reply_to:
+            msg["In-Reply-To"] = reply_to
+            msg["References"] = reply_to
         msg.set_content(self.Body or " ")
         if self.HTMLBody:
             msg.add_alternative(self.HTMLBody, subtype="html")
