@@ -846,6 +846,18 @@ def match_pairs(plan_rows, email_rows):
     return plan, pairs
 
 
+TEMP_DAYS = set()   # ימים שנלקחו מהמייל המוקדם של אריאל: לוז זמני להתארגנות, עד שהאקסל המלא מגיע
+
+
+def missing_in_email(p, email_rows):
+    """משימה שאמורה להיות במייל הסריאלים (הוא כבר כולל את השבוע שלה) ולא נמצאה בו. לא ביום זמני.
+    אם יש בו רק יום אחד מהשבוע, הוא חלקי, ולכן רק היום הזה נבדק."""
+    if p["date"] in TEMP_DAYS:
+        return False
+    days = {e["date"] for e in email_rows if e.get("date") and week_of(e["date"]) == week_of(p["date"])}
+    return p["date"] in days if len(days) == 1 else bool(days)
+
+
 def find_gaps(plan_rows, email_rows):
     """פערים רק במספר כספת (כששני המספרים קיימים ושונים) וביום. האקסל קובע."""
     plan, pairs = match_pairs(plan_rows, email_rows)
@@ -861,13 +873,14 @@ def find_gaps(plan_rows, email_rows):
         day_diff = p["date"] != e["date"] and not moved(p)
         no_dev = bool(not dn and dev_no(p["device"]))   # חסר בטבלת הסריאלים: מושלם מהאקסל, אבל מדווח
         no_dev_both = not dn and not dev_no(p["device"])   # אין מספר כספת בשום מקום: פער
+        if p["date"] in TEMP_DAYS:   # לוז זמני: מספר כספת שעוד חסר הוא לא פער
+            no_dev = no_dev_both = False
         if dev_diff or day_diff or no_dev or no_dev_both:
             gaps.append({"plan": p, "email": e, "dev": dev_diff, "day": day_diff, "nodev": no_dev, "nodev_both": no_dev_both})
     # באקסל ולא במייל הסריאלים (באותו שבוע): ברינקס צריכים לאשר
     matched = {pi for pi, _ in pairs if pi >= 0}
-    weeks = {week_of(e["date"]) for e in email_rows if e.get("date")}
     for i, p in enumerate(plan):
-        if i not in matched and p["task"] in GAPS_TASKS and week_of(p["date"]) in weeks:
+        if i not in matched and p["task"] in GAPS_TASKS and missing_in_email(p, email_rows):
             gaps.append({"plan": p, "email": {}, "dev": False, "day": False, "missing": True})
     return gaps
 
@@ -1519,8 +1532,14 @@ def main():
         plan_path, plan_extra, brinks = fetch_from_outlook(workdir)
 
     plan_rows = load_plan_rows(plan_path) if plan_path else [["תאריך", "יום", "שם אתר"]]
+    TEMP_DAYS.clear()
+    if plan_path and plan_path.suffix == ".json":
+        TEMP_DAYS.update(plan_days(plan_rows))
     for p in plan_extra:
-        plan_rows = merge_plan(plan_rows, load_plan_rows(p), only_new=p.suffix == ".json")
+        extra, from_body = load_plan_rows(p), p.suffix == ".json"
+        if from_body:
+            TEMP_DAYS.update(plan_days(extra) - plan_days(plan_rows))
+        plan_rows = merge_plan(plan_rows, extra, only_new=from_body)
     email_rows = []
     if brinks:
         email_rows = rows_from_html(brinks["html"])
@@ -1588,6 +1607,7 @@ def main():
         "note": email_note,
         "banner": (f"הועלה ידנית ב-{now:%d/%m/%Y %H:%M}." if (args.plan or manual_email) else f"נמשך מ-Outlook ב-{now:%d/%m/%Y %H:%M}.") + (f" כולל {len(overrides)} שינויים שאישרת מתשובות ברינקס." if overrides else ""),
         "overrides": overrides,
+        "tempDays": sorted(TEMP_DAYS),
     }
     out = OUTPUT_DIR / f"לוז התקנות {now:%Y-%m-%d}.html"
     out.write_text(build_page(plan_rows, email_rows, source), encoding="utf-8")
@@ -1637,8 +1657,7 @@ def main():
         # התקנה/החלפה שבאקסל ולא במייל הסריאלים: נשארות בלוז באותו יום, ומודיעים לך.
         plan, pairs = match_pairs(plan_rows, email_rows)
         matched = {pi for pi, _ in pairs if pi >= 0}
-        weeks = {week_of(e["date"]) for e in email_rows if e.get("date")}
-        missing = [p for i, p in enumerate(plan) if i not in matched and week_of(p["date"]) in weeks]
+        missing = [p for i, p in enumerate(plan) if i not in matched and missing_in_email(p, email_rows)]
         if missing:
             log(f"! {len(missing)} Excel tasks are missing in the serials email (added on their Excel day):")
             for p in missing:
