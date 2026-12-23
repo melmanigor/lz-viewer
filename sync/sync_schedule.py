@@ -1265,7 +1265,7 @@ def handle_replies(plan_rows, email_rows, auto):
 # המספרים נקראים מהתמונה עם Tesseract, בחינם ועל השרת עצמו. מה שלא נקרא בוודאות מופיע עם התמונה, בלי ניחוש.
 RESETS_KEY = "resets:list"
 RESET_KEEP_DAYS = 60
-RESET_DONE_TO = "Ariel.Zakuta@brinksinc.com"   # לכאן נשלח "האיפוס בוצע", רק אחרי שאישרת באפליקציה
+RESET_DONE_TO = "Ariel.Zakuta@brinksinc.com"   # לכאן נשלח "האיפוס בוצע", אחרי ש-IGOR לחץ "בוצע" באפליקציה
 RESET_MAILS = []   # (received, item) מאריאל, מתמלא ב-fetch_from_outlook
 RESET_RE = re.compile(r"(?<![\u0590-\u05FF])[בהול]?(?:איפוס|איפוסים|לאפס|תאפס|תאפסו|אפס)(?![\u0590-\u05FF])|\breset\b", re.I)
 OCR_DIR = HERE / "ocr"
@@ -1452,7 +1452,7 @@ def site_of_safe(device, plan):
 
 
 def send_reset_mails():
-    """איפוסים שסימנת "בוצע" ואישרת באפליקציה לשלוח עליהם מייל (resets:mailreq) -> מייל אחד לאריאל לכל בקשה שלו.
+    """איפוסים שסימנת "בוצע" באפליקציה (resets:mailreq) -> מייל אחד לאריאל לכל בקשה שלו.
     כל איפוס נשלח פעם אחת בלבד: נרשם גם במחשב (mailed_resets.json) וגם באתר (resets:mailed)."""
     req = viewer_rpc("lz_flag_get", {"p_key": "resets:mailreq"}) or {}
     if not req:

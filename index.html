@@ -424,10 +424,6 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
   <h2 id="smT"></h2><div id="smL" class="sm-list"></div>
   <button class="btn primary" id="smOk" type="button">סגור</button></div></div>
-<div class="modal-bg" id="rmModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="rmT" aria-describedby="rmP rmN">
-  <div class="modal-ic" aria-hidden="true">✉️</div><h2 id="rmT">לשלוח לאריאל מייל שהאיפוס בוצע?</h2><p id="rmP"></p>
-  <p class="note" id="rmN">המייל יוצא מהתיבה שלך בהרצה הבאה של השרת, תוך חצי שעה בין 07:00 ל-19:00.</p>
-  <div class="addbtns"><button class="btn primary" id="rmOk" type="button">כן, לשלוח</button><button class="btn" id="rmNo" type="button">בלי מייל</button></div></div></div>
 <div class="modal-bg" id="rstModal" hidden><div class="modal rst-pic" role="dialog" aria-modal="true" aria-labelledby="rpT">
   <h2 id="rpT">התמונה מהמייל של אריאל</h2><div class="scroll"><img id="rpI" alt="צילום מהמייל עם פרטי הכספת"></div>
   <button class="btn primary" id="rpOk" type="button">סגור</button></div></div>
@@ -735,7 +731,7 @@ document.addEventListener("click", async e => {
       await rpc("lz_flag_set", { p_token: getToken(), p_key: "resets:done", p_value: cur });
       if (undo && resetsReq[id] && !resetsMailed[id]) await rstMailReq(id, false);   // not sent yet: do not send
       resetsDone = cur; render(); toast(undo ? "הסימון בוטל" : "האיפוס סומן כבוצע");
-      if (!undo && isOwner && !resetsMailed[id]) rstAsk(id);
+      if (!undo && isOwner && !resetsMailed[id]) await rstMail(id, "סומן כבוצע. מייל לאריאל ייצא בהרצה הבאה של השרת");
     }catch{ d.disabled = false; toast("לא הצלחתי לשמור. נסה שוב"); }
   }
   if (p){
@@ -750,8 +746,8 @@ document.addEventListener("click", async e => {
     p.disabled = false;
   }
 });
-/* v1.69: after "בוצע" ask whether to tell Ariel. The server sends it from the user's mailbox on its next run, once per reset. Only IGOR. */
-let rstAskId = "";
+/* v1.69: IGOR's "בוצע" also emails Ariel, without asking (איגור, 23/12). The server sends it from the user's mailbox on its next run, once per reset.
+   "בטל סימון" before that run cancels it. A reset marked by the other user, or before this version, has a "מייל לאריאל" button instead. */
 async function rstMailReq(id, on){
   const cur = await rpc("lz_flag_get", { p_token: getToken(), p_key: "resets:mailreq" }) || {};
   const keep = new Set(resets.map(r => r.id)); for (const k in cur) if (!keep.has(k)) delete cur[k];
@@ -759,22 +755,11 @@ async function rstMailReq(id, on){
   await rpc("lz_flag_set", { p_token: getToken(), p_key: "resets:mailreq", p_value: cur });
   resetsReq = cur;
 }
-function rstAsk(id){
-  const r = resets.find(x => x.id === id); if (!r) return;
-  rstAskId = id;
-  $("rmP").textContent = [r.device && "כספת " + r.device, r.site].filter(Boolean).join(", ") || `הבקשה מ-${dm(r.date)}`;
-  $("rmModal").hidden = false; $("rmOk").focus();
+async function rstMail(id, msg){
+  try{ await rstMailReq(id, true); render(); toast(msg); }
+  catch{ render(); toast("המייל לאריאל לא נרשם. לחץ על \"מייל לאריאל\" בכרטיס"); }
 }
-$("rmOk").onclick = async () => {
-  const b = $("rmOk"); b.disabled = true;
-  try{ await rstMailReq(rstAskId, true); $("rmModal").hidden = true; render(); toast("המייל ייצא בהרצה הבאה של השרת"); }
-  catch{ toast("לא הצלחתי לשמור. נסה שוב"); }
-  b.disabled = false;
-};
-$("rmNo").onclick = () => { $("rmModal").hidden = true; };
-$("rmModal").addEventListener("click", e => { if (e.target.id === "rmModal") $("rmModal").hidden = true; });
-document.addEventListener("keydown", e => { if (e.key === "Escape") $("rmModal").hidden = true; });
-document.addEventListener("click", e => { const b = e.target.closest("[data-rmail]"); if (b) rstAsk(b.dataset.rmail); });
+document.addEventListener("click", e => { const b = e.target.closest("[data-rmail]"); if (b){ b.disabled = true; rstMail(b.dataset.rmail, "המייל לאריאל ייצא בהרצה הבאה של השרת"); } });
 $("rpOk").onclick = () => { $("rstModal").hidden = true; };
 $("rstModal").addEventListener("click", e => { if (e.target.id === "rstModal") $("rstModal").hidden = true; });
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("rstModal").hidden = true; });
