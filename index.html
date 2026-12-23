@@ -405,7 +405,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.64 · 23/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.65 · 23/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -570,13 +570,14 @@ async function readImages(files){
 
 /* ---------- matching ---------- */
 // v1.64: day taken from Ariel's early email, a temporary plan until the full Excel arrives. Safe numbers still missing there are not gaps.
+// v1.65: nothing in it is a gap until then.
 const isTemp = d => (SOURCE.tempDays || []).includes(d);
 function compare(p, e){
   const d = [];
+  if (isTemp(p.date)) return d;
   const dayLbl = x => `${DAYS[toUTC(x).getUTCDay()]} ${dm(x)}`;
   if (p.date !== e.date && !moved(p)) d.push(`יום שונה: בתכנית ${dayLbl(p.date)}, במייל ${dayLbl(e.date)}`);
   if (devNo(e.device) && devNo(p.device) && devNo(p.device) !== devNo(e.device)) d.push(`מספר כספת שונה: בתכנית ${p.device || "—"}, במייל ${e.device}`);
-  if (isTemp(p.date)) return d;
   if (!devNo(e.device) && devNo(p.device)) d.push(`מספר כספת חסר בטבלת הסריאלים (לפי האקסל: ${p.device})`);
   if (!devNo(e.device) && !devNo(p.device)) d.push("חסר מספר כספת: אין מספר כספת לא באקסל ולא בטבלה של אלי");   // v1.57: פער, לא תואם
   return d;
@@ -693,7 +694,7 @@ function render(){
     return html + `</div>`;
   }).join("");
 
-  const issues = items.filter(i => i.status !== "ok" && i.status !== "pending");
+  const issues = items.filter(i => i.status !== "ok" && i.status !== "pending" && !isTemp(i.date));
   $("issues").innerHTML = issues.length ? `<table><thead><tr><th>תאריך</th><th>אתר</th><th>כספת</th><th>מצב</th><th>מה לבדוק</th></tr></thead><tbody>${
     issues.map(i => `<tr><td class="mono">${dm(i.date)}</td><td>${esc((i.p||i.e).site)}</td><td class="mono">${esc((i.p&&i.p.device)||(i.e&&i.e.device)||"—")}</td><td><span class="stat ${STATUS[i.status][1]}" style="padding:1px 8px"><span class="dot"></span>${STATUS[i.status][0]}</span></td><td>${i.diffs.map(esc).join("<br>")}</td></tr>`).join("")}</tbody></table>`
     : `<div class="empty">אין פערים בשבוע הזה.</div>`;
