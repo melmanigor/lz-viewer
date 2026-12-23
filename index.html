@@ -315,6 +315,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
 .day .dayhead .d{color:#fff;opacity:1;font-family:inherit;font-size:1.15rem;font-weight:800;background:rgba(255,255,255,.16);padding:2px 10px;border-radius:8px;letter-spacing:.5px}
 .day .dayhead h3{color:#fff}
+.dayhead .temp{display:inline-block;background:#fde68a;color:#78350f;font-size:.8rem;font-weight:700;padding:1px 10px;border-radius:999px;vertical-align:middle;margin-inline-start:6px}
 .bar{justify-content:center}.bar .week{justify-content:center}#stats,#formsSum{justify-content:center}#dayTabs{justify-content:safe center}
 /* v1.43: safe+serial side by side; phone keeps compact look */
 .card .ids{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -404,7 +405,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.63 · 22/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.64 · 23/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -568,11 +569,14 @@ async function readImages(files){
 }
 
 /* ---------- matching ---------- */
+// v1.64: day taken from Ariel's early email, a temporary plan until the full Excel arrives. Safe numbers still missing there are not gaps.
+const isTemp = d => (SOURCE.tempDays || []).includes(d);
 function compare(p, e){
   const d = [];
   const dayLbl = x => `${DAYS[toUTC(x).getUTCDay()]} ${dm(x)}`;
   if (p.date !== e.date && !moved(p)) d.push(`יום שונה: בתכנית ${dayLbl(p.date)}, במייל ${dayLbl(e.date)}`);
   if (devNo(e.device) && devNo(p.device) && devNo(p.device) !== devNo(e.device)) d.push(`מספר כספת שונה: בתכנית ${p.device || "—"}, במייל ${e.device}`);
+  if (isTemp(p.date)) return d;
   if (!devNo(e.device) && devNo(p.device)) d.push(`מספר כספת חסר בטבלת הסריאלים (לפי האקסל: ${p.device})`);
   if (!devNo(e.device) && !devNo(p.device)) d.push("חסר מספר כספת: אין מספר כספת לא באקסל ולא בטבלה של אלי");   // v1.57: פער, לא תואם
   return d;
@@ -596,9 +600,10 @@ function buildItems(){
       items.push({ date: p.date, team: p.team, order: p.order, p, e, diffs: st === "pending" ? ["מופיע בטבלה של אלי, אבל עוד בלי סריאל"] : diffs, status: st }); }
     else items.push({ date: e.date, team: 99, order: 1e6 + e.order, p: null, e, diffs: ["לא מופיע בתכנית ההתקנות"], status: "extra" });
   }
-  const emailWeeks = new Set(state.email.map(e => weekOf(e.date)));   // באקסל ולא במייל של אותו שבוע: נשאר באותו יום ומסומן
+  const emailDays = {}; for (const e of state.email) (emailDays[weekOf(e.date)] ||= new Set()).add(e.date);   // באקסל ולא במייל של אותו שבוע: נשאר באותו יום ומסומן
   plan.forEach((p,i) => { if (used.has(i)) return;
-    const missing = emailWeeks.has(weekOf(p.date));
+    const ed = emailDays[weekOf(p.date)];   // רק יום אחד מהשבוע במייל: הוא חלקי, בודקים רק את היום הזה
+    const missing = !!ed && !isTemp(p.date) && (ed.size > 1 || ed.has(p.date));
     items.push({ date: p.date, team: p.team, order: p.order, p, e: null, diffs: missing ? ["לא מופיע במייל הסריאלים. נוסף מהאקסל לאותו יום"].concat(devNo(p.device) ? [] : ["חסר מספר כספת גם באקסל"]) : [], status: missing ? "missing" : "pending" }); });
   return items;
 }
@@ -682,7 +687,7 @@ function render(){
   $("board").style.setProperty("--n", Math.max(days.length,1));
   if (!days.length) days.push([state.week, []]);
   $("board").innerHTML = days.map(([d, di]) => {
-    let html = `<div class="day" data-date="${d}"><div class="dayhead"><h3>יום ${DAYS[toUTC(d).getUTCDay()]}</h3><span class="d">${dm(d)}</span></div>`;
+    let html = `<div class="day" data-date="${d}"><div class="dayhead"><h3>יום ${DAYS[toUTC(d).getUTCDay()]}${isTemp(d) ? ` <span class="temp" title="לפי המייל המוקדם של אריאל. יתעדכן כשהתכנית המלאה תגיע">לוז זמני</span>` : ""}</h3><span class="d">${dm(d)}</span></div>`;
     if (!di.length) html += `<div class="empty">אין משימות</div>`;
     for (const it of di) html += card(it);
     return html + `</div>`;
@@ -988,7 +993,7 @@ async function loadPlanFile(file){
     let rows = null;
     for (const n of wb.SheetNames){ const aoa = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null }); if (aoa.some(r => r && r.some(c => clean(c) === "שם אתר"))){ rows = aoa; break; } }
     if (!rows) throw new Error("לא נמצא גיליון עם עמודת 'שם אתר'");
-    state.planRaw = trimPlan(rows); state.plan = parsePlan(state.planRaw); state.planName = file.name; state.week = null; markDirty();
+    state.planRaw = trimPlan(rows); SOURCE.tempDays = []; state.plan = parsePlan(state.planRaw); state.planName = file.name; state.week = null; markDirty();
     if (state.sample){ state.email = []; state.imgName = ""; $("imgStatus").textContent = "העלה את צילום המייל של השבוע"; }
     state.sample = false;
     st.className = "st"; st.textContent = `${file.name}: ${state.plan.length} שורות`;
