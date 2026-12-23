@@ -249,6 +249,18 @@ def pick_plan(cands, workdir):
     base, base_last, extras = None, "", []
     for n, (received, item) in enumerate(sorted(cands, key=lambda c: c[0], reverse=True)):
         atts = [item.Attachments.Item(i + 1) for i in range(item.Attachments.Count)]
+        if not any(is_xlsx(a) for a in atts):
+            body = item.HTMLBody or ""
+            rows = None if rows_from_html(body) else plan_from_body(body, item.Subject or "", received)   # טבלה עם סריאלים: pick_brinks מטפל בה
+            days = plan_days(rows) if rows else set()
+            if not days or min(days) < received.date().isoformat() or (dt.date.fromisoformat(max(days)) - dt.date.fromisoformat(min(days))).days > 7:
+                continue
+            log(f"✓ Plan in the email text: {item.Subject} (from {received:%d/%m %H:%M}), {', '.join(d[8:] + '/' + d[5:7] for d in sorted(days))}")
+            path = workdir / f"plan_{n}" / "תוכנית מגוף המייל.json"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+            extras.append(path)
+            continue
         for i, a in enumerate(x for x in atts if is_xlsx(x)):
             folder = workdir / f"plan_{n}_{i}"   # לשני מיילים יכול להיות אותו שם קובץ
             folder.mkdir(exist_ok=True)
@@ -317,7 +329,9 @@ def fetch_from_outlook(workdir: Path):
                 sender = sender_text(item)
                 atts = [item.Attachments.Item(i + 1) for i in range(item.Attachments.Count)]
                 xl = [a for a in atts if is_xlsx(a)]
-                if any(is_plan_name(a) for a in xl) or (xl and any(k in sender for k in PLAN_SENDER_KEYWORDS)):
+                # אריאל בלי אקסל: אולי התוכנית היא טבלה בגוף המייל. מייל הפערים מטופל בנפרד.
+                own_path = any(k in subject for k in BRINKS_SKIP_SUBJECT)
+                if any(is_plan_name(a) for a in xl) or (any(k in sender for k in PLAN_SENDER_KEYWORDS) and (xl or not own_path)):
                     plan_cands.append((received, item))
                 # מייל הסריאלים. לא תשובות למייל הפערים שלך (גם בהן מופיע "סריאלים לכספות").
                 if any(k in subject for k in BRINKS_SUBJECT_KEYWORDS) and not any(k in subject for k in BRINKS_SKIP_SUBJECT):
@@ -331,6 +345,8 @@ def fetch_from_outlook(workdir: Path):
 
 # ================================================================ Plan (Excel)
 def load_plan_rows(path: Path, keep_days_back=21):
+    if path.suffix == ".json":   # תוכנית שנלקחה מגוף המייל
+        return json.loads(path.read_text(encoding="utf-8"))
     import openpyxl
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     ws = None
@@ -356,6 +372,50 @@ def load_plan_rows(path: Path, keep_days_back=21):
     cutoff = (dt.datetime.now() - dt.timedelta(days=keep_days_back) - EXCEL_EPOCH).days
     start = next((i for i, r in enumerate(rows) if i > header_idx and isinstance(r[0], int) and r[0] >= cutoff), header_idx + 1)
     return [rows[header_idx]] + rows[start:]
+
+
+def plan_from_body(body, subject, received):
+    """תוכנית שאריאל כתב כטבלה בגוף המייל, בלי קובץ. מחזיר שורות כמו באקסל, או None אם אין כזו.
+    אם אין עמודת תאריך: התאריך מהנושא או מהטקסט ("27/12", או "יום ראשון" = הקרוב)."""
+    if not re.match(r"^\s*(FW|FWD|הועבר)\s*:", subject, re.I):   # בתשובה: רק מה שמעל ההודעה המצוטטת
+        body = re.split(r"(?i)>\s*(?:From|מאת)\s*:", body or "", maxsplit=1)[0]
+    p = TableParser(); p.feed(body or "")
+    text = subject + " " + re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(style|script|table)[^>]*>.*?</\1>", " ", body or ""))
+    today, default = received.date(), None
+    m = re.search(r"(?<![\d/.])(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?(?![\d/.])", text)
+    if m:
+        try:
+            y = int(m.group(3) or today.year)
+            default = dt.date(y + 2000 if y < 100 else y, int(m.group(2)), int(m.group(1)))
+            if not m.group(3) and default < today - dt.timedelta(days=180):   # מייל מדצמבר על ינואר
+                default = default.replace(year=default.year + 1)
+        except ValueError:
+            default = None
+    if not default:
+        m = re.search(r"(?:יום|ליום)\s+(ראשון|שני|שלישי|רביעי|חמישי|שישי)", text)
+        if m:
+            default = today + dt.timedelta(days=(DAYS_HE.index(m.group(1)) - today.weekday()) % 7)
+    for grid in p.tables:
+        h = next((i for i, r in enumerate(grid) if any(clean(c) in ("שם אתר", "שם האתר", "אתר") for c in r)), None)
+        if h is None:
+            continue
+        header = ["שם אתר" if clean(c) in ("שם האתר", "אתר") else clean(c) for c in grid[h]]
+        c_date = next((i for i, c in enumerate(header) if "תאריך" in c and "ריקון" not in c), -1)
+        out, cur = [["תאריך"] + [c if i != c_date else "" for i, c in enumerate(header)]], None
+        for r in grid[h + 1:]:
+            d = parse_date(r[c_date]) if 0 <= c_date < len(r) else None
+            if not d and 0 <= c_date < len(r):
+                m = re.match(r"\s*(\d{1,2})[/.](\d{1,2})\s*$", r[c_date])   # 27/12 בלי שנה
+                d = parse_date(f"{m.group(1)}/{m.group(2)}/{(default or today).year}") if m else None
+            cur = d or cur or (default.isoformat() if default else None)
+            if cur:
+                out.append([(dt.datetime.fromisoformat(cur) - EXCEL_EPOCH).days] + [c if i != c_date else "" for i, c in enumerate(r)])
+        try:
+            if plan_days(out) and task_col(out) >= 0:
+                return out
+        except ValueError:
+            pass
+    return None
 
 
 def rows_with_day(rows):
@@ -385,9 +445,12 @@ def task_col(rows):
     return max(range(width), key=lambda c: counts[c]) if any(counts) else -1
 
 
-def merge_plan(base, extra):
-    """מכניס לתכנית את הימים שבקובץ החלקי, במקום אותם ימים בתכנית. שאר הימים לא משתנים."""
-    days = plan_days(extra)
+def merge_plan(base, extra, only_new=False):
+    """מכניס לתכנית את הימים שבקובץ החלקי, במקום אותם ימים בתכנית. שאר הימים לא משתנים.
+    only_new: תוכנית מגוף המייל רק מוסיפה ימים שאין עדיין באקסל. כשהאקסל המלא מגיע הוא קובע."""
+    days = plan_days(extra) - (plan_days(base) if only_new else set())
+    if not days:
+        return base
     key = lambda h: clean(h).replace(" ", "")
     where = {key(h): i for i, h in reversed(list(enumerate(base[0]))) if key(h)}
     src = {where[key(h)]: i for i, h in enumerate(extra[0]) if key(h) in where}   # לפי שם העמודה: הסדר יכול להיות שונה
@@ -1445,7 +1508,7 @@ def main():
 
     plan_rows = load_plan_rows(plan_path) if plan_path else [["תאריך", "יום", "שם אתר"]]
     for p in plan_extra:
-        plan_rows = merge_plan(plan_rows, load_plan_rows(p))
+        plan_rows = merge_plan(plan_rows, load_plan_rows(p), only_new=p.suffix == ".json")
     email_rows = []
     if brinks:
         email_rows = rows_from_html(brinks["html"])
