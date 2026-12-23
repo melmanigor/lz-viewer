@@ -873,8 +873,8 @@ def find_gaps(plan_rows, email_rows):
         day_diff = p["date"] != e["date"] and not moved(p)
         no_dev = bool(not dn and dev_no(p["device"]))   # חסר בטבלת הסריאלים: מושלם מהאקסל, אבל מדווח
         no_dev_both = not dn and not dev_no(p["device"])   # אין מספר כספת בשום מקום: פער
-        if p["date"] in TEMP_DAYS:   # לוז זמני: מספר כספת שעוד חסר הוא לא פער
-            no_dev = no_dev_both = False
+        if p["date"] in TEMP_DAYS:   # לוז זמני: שום דבר לא נחשב פער עד שהאקסל המלא מגיע
+            continue
         if dev_diff or day_diff or no_dev or no_dev_both:
             gaps.append({"plan": p, "email": e, "dev": dev_diff, "day": day_diff, "nodev": no_dev, "nodev_both": no_dev_both})
     # באקסל ולא במייל הסריאלים (באותו שבוע): ברינקס צריכים לאשר
