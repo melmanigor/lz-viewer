@@ -649,7 +649,6 @@ function card(it){
   const p = it.p, e = it.e, src = p || e;
   const [label, cls] = STATUS[it.status];
   const tags = [];
-  if ((p && p.plate) || (e && e.plate)) tags.push("פלטת יציקה");
   if (p && e && !devNo(e.device) && devNo(p.device)) tags.push("מספר כספת הושלם מהאקסל");
   if (p && p.override) tags.push("עודכן לפי תשובת ברינקס (אישרת)");
   const coins = hasCoins(p, e), coinUnit = coinOnly(p, e);
