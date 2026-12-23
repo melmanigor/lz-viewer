@@ -197,6 +197,25 @@ def brinks_from_item(item, received, workdir, idx):
     return {"html": item.HTMLBody or "", "images": images, "received": received, "subject": item.Subject or ""}
 
 
+def lone_sunday(days, received):
+    """אריאל שולח לפעמים מייל מוקדם שבו השבוע האחרון כולל רק את יום ראשון. לזה לא מתייחסים, מחכים לתכנית המלאה.
+    מחזיר את יום ראשון הזה, או None אם יש בשבוע הזה עוד ימים (או שיום ראשון כבר עבר כשהמייל נשלח)."""
+    days = set(days)
+    if not days:
+        return None
+    last = max(days)
+    if week_of(last) != last or last < received.date().isoformat():   # היום האחרון הוא לא יום ראשון, או שכבר עבר
+        return None
+    return last
+
+
+def only_sunday(days, received):
+    """(יום ראשון שצריך להוריד או None, האם אחרי ההורדה לא נשאר במייל כלום מהשבוע שבו נשלח והלאה)."""
+    sunday = lone_sunday(days, received)
+    this_week = week_of(received.date().isoformat())
+    return sunday, bool(sunday) and not any(d >= this_week for d in days if d != sunday)
+
+
 def pick_brinks(cands, workdir):
     """מבין המיילים עם "סריאלים לכספות": קודם מה שנשלח מברינקס, ובתוך זה מהחדש לישן.
     בוחרים את הראשון שיש בו טבלה שאפשר לקרוא. אם אין טבלה באף אחד, את החדש שיש בו תמונה."""
@@ -213,14 +232,22 @@ def pick_brinks(cands, workdir):
         except Exception:
             who = ""
         log(f"    {received:%d/%m %H:%M}  {who}  {'(Brinks)' if by_sender else ''}")
-    with_image = None
+    with_image, skipped = None, set()   # skipped: מיילים של יום ראשון בלבד, לא לוקחים מהם גם סריאלים
     for idx, (by_sender, received, item) in enumerate(cands[:6]):
         b = brinks_from_item(item, received, workdir, idx)
-        if rows_from_html(b["html"]):
+        rows = rows_from_html(b["html"])
+        if rows:
+            sunday, nothing_else = only_sunday([r["date"] for r in rows], received)
+            if nothing_else:
+                log(f"  - {b['subject']} ({received:%d/%m %H:%M}): only Sunday {sunday[8:]}/{sunday[5:7]}, ignored")
+                skipped.add(idx)
+                continue
+            b["skip_day"] = sunday
             log(f"✓ Serials email: {b['subject']} (from {received:%d/%m %H:%M}), with table")
             # מיילים ישנים יותר בשרשור: רק כדי להשלים סריאל שחסר בחדש (לא מוסיפים מהם שורות)
-            b["older_html"] = [c[2].HTMLBody or "" for c in cands[idx + 1:idx + 6]]
-            b["newer_html"] = [c[2].HTMLBody or "" for c in cands[:idx]]   # תשובות חדשות יותר בלי טבלה (רק טקסט)
+            b["older_html"] = [c[2].HTMLBody or "" for c in cands[idx + 1:idx + 6]
+                               if not only_sunday([r["date"] for r in rows_from_html(c[2].HTMLBody or "")], c[1])[1]]
+            b["newer_html"] = [c[2].HTMLBody or "" for i, c in enumerate(cands[:idx]) if i not in skipped]   # תשובות חדשות יותר בלי טבלה (רק טקסט)
             return b
         if b["images"] and not with_image:
             with_image = b
@@ -232,15 +259,40 @@ def pick_brinks(cands, workdir):
     return None
 
 
+def pick_plan(cands, workdir):
+    """התכנית מהמייל החדש ביותר. קובץ שיש בו רק יום ראשון של השבוע הבא: מדלגים עליו ולוקחים את המייל שלפניו.
+    אם יש בו גם ימים מהשבוע הנוכחי, משתמשים בו בלי יום ראשון הזה."""
+    for n, (received, item) in enumerate(sorted(cands, key=lambda c: c[0], reverse=True)):
+        for i in range(item.Attachments.Count):
+            a = item.Attachments.Item(i + 1)
+            if not (a.FileName.lower().endswith((".xlsx", ".xlsm", ".xls")) and any(k in a.FileName for k in PLAN_ATTACHMENT_KEYWORDS)):
+                continue
+            folder = workdir / f"plan_{n}"   # לשני מיילים יכול להיות אותו שם קובץ
+            folder.mkdir(exist_ok=True)
+            path = folder / a.FileName
+            a.SaveAsFile(str(path))
+            try:
+                sunday, nothing_else = only_sunday(plan_days(load_plan_rows(path)), received)
+            except (Exception, SystemExit):
+                sunday, nothing_else = None, False   # קובץ שלא נקרא: השגיאה תופיע בהמשך, כרגיל
+            if nothing_else:
+                log(f"  - {a.FileName} ({received:%d/%m %H:%M}): only Sunday {sunday[8:]}/{sunday[5:7]}, ignored")
+                break
+            log(f"✓ Installation plan: {a.FileName} (email from {received:%d/%m %H:%M})")
+            return path, sunday
+    log("✗ No email with the installation plan Excel in the last days")
+    return None, None
+
+
 def fetch_from_outlook(workdir: Path):
-    """מחזיר (נתיב אקסל, מידע על מייל ברינקס) מהמיילים האחרונים."""
+    """מחזיר (נתיב אקסל, יום ראשון שצריך להוריד ממנו או None, מידע על מייל ברינקס) מהמיילים האחרונים."""
     ns = outlook_app().GetNamespace("MAPI")
     since = dt.datetime.now() - dt.timedelta(days=DAYS_BACK)
     roots = []
     for name in OUTLOOK_FOLDERS:
         roots.append(ns.GetDefaultFolder(6) if name.lower() == "inbox" else ns.Folders.Item(1).Folders[name])
 
-    plan_hit, brinks_cands = None, []  # (received, item)
+    plan_cands, brinks_cands = [], []  # (received, item)
     for root in roots:
         for folder in iter_folders(root):
             try:
@@ -265,28 +317,15 @@ def fetch_from_outlook(workdir: Path):
                 atts = [item.Attachments.Item(i + 1) for i in range(item.Attachments.Count)]
                 if any(k in (a.FileName or "") for a in atts for k in PLAN_ATTACHMENT_KEYWORDS
                        ) and any((a.FileName or "").lower().endswith((".xlsx", ".xlsm", ".xls")) for a in atts):
-                    if not plan_hit or received > plan_hit[0]:
-                        plan_hit = (received, item)
+                    plan_cands.append((received, item))
                 # מייל הסריאלים. לא תשובות למייל הפערים שלך (גם בהן מופיע "סריאלים לכספות").
                 if any(k in subject for k in BRINKS_SUBJECT_KEYWORDS) and not any(k in subject for k in BRINKS_SKIP_SUBJECT):
                     by_sender = not BRINKS_SENDER_KEYWORDS or any(k.lower() in sender for k in BRINKS_SENDER_KEYWORDS)
                     brinks_cands.append((by_sender, received, item))
 
-    plan_path = None
-    if plan_hit:
-        item = plan_hit[1]
-        for i in range(item.Attachments.Count):
-            a = item.Attachments.Item(i + 1)
-            if a.FileName.lower().endswith((".xlsx", ".xlsm", ".xls")) and any(k in a.FileName for k in PLAN_ATTACHMENT_KEYWORDS):
-                plan_path = workdir / a.FileName
-                a.SaveAsFile(str(plan_path))
-                log(f"✓ Installation plan: {a.FileName} (email from {plan_hit[0]:%d/%m %H:%M})")
-                break
-    else:
-        log("✗ No email with the installation plan Excel in the last days")
-
+    plan_path, plan_skip = pick_plan(plan_cands, workdir)
     brinks = pick_brinks(brinks_cands, workdir)
-    return plan_path, brinks
+    return plan_path, plan_skip, brinks
 
 
 # ================================================================ Plan (Excel)
@@ -316,6 +355,25 @@ def load_plan_rows(path: Path, keep_days_back=21):
     cutoff = (dt.datetime.now() - dt.timedelta(days=keep_days_back) - EXCEL_EPOCH).days
     start = next((i for i, r in enumerate(rows) if i > header_idx and isinstance(r[0], int) and r[0] >= cutoff), header_idx + 1)
     return [rows[header_idx]] + rows[start:]
+
+
+def rows_with_day(rows):
+    """כל שורה בתכנית עם היום שלה (התאריך כתוב רק בשורה הראשונה של כל יום)."""
+    cur = None
+    for r in rows[1:]:
+        cur = serial_to_date(r[0] if r else None) or cur
+        yield cur, r
+
+
+def plan_days(rows):
+    """הימים בתכנית שיש בהם באמת אתר (לא רק תאריך, כותרת או שורת צוות)."""
+    c_site = next(i for i, h in enumerate(rows[0]) if clean(h) == "שם אתר")
+    site = lambda r: clean(r[c_site]) if c_site < len(r) else ""
+    return {d for d, r in rows_with_day(rows) if d and site(r) and site(r) != "שם אתר" and not re.match(r"^צוות\s*\d+", site(r))}
+
+
+def drop_plan_day(rows, day):
+    return [rows[0]] + [r for d, r in rows_with_day(rows) if d != day]
 
 
 # ================================================================ Brinks email
@@ -1307,6 +1365,7 @@ def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     workdir = Path(tempfile.mkdtemp(prefix="lz_"))
 
+    plan_skip = None   # יום ראשון בודד של השבוע הבא שלא מתייחסים אליו (רק בתכנית מהמייל, לא בהעלאה ידנית)
     manual_email = bool(args.email_html or args.email_image)
     if args.plan or manual_email:
         # העלאה ידנית: מה שנתת כקובץ גובר. מה שלא נתת נמשך מ-Outlook (אם אפשר).
@@ -1316,19 +1375,23 @@ def main():
                   "subject": "העלאה ידנית"} if manual_email else None
         if not plan_path or not brinks:
             try:
-                o_plan, o_brinks = fetch_from_outlook(workdir)
-                plan_path = plan_path or o_plan
+                o_plan, o_skip, o_brinks = fetch_from_outlook(workdir)
+                if not plan_path:
+                    plan_path, plan_skip = o_plan, o_skip
                 brinks = brinks or o_brinks
                 log("✓ The part not uploaded manually was taken from Outlook")
             except BaseException as ex:
                 log(f"  (Could not read Outlook: {ex})")
     else:
-        plan_path, brinks = fetch_from_outlook(workdir)
+        plan_path, plan_skip, brinks = fetch_from_outlook(workdir)
 
     plan_rows = load_plan_rows(plan_path) if plan_path else [["תאריך", "יום", "שם אתר"]]
+    if plan_skip:
+        plan_rows = drop_plan_day(plan_rows, plan_skip)
+        log(f"  Next week has only Sunday {plan_skip[8:]}/{plan_skip[5:7]} in the plan, ignored until the full plan arrives")
     email_rows = []
     if brinks:
-        email_rows = rows_from_html(brinks["html"])
+        email_rows = [r for r in rows_from_html(brinks["html"]) if r["date"] != brinks.get("skip_day")]
         if email_rows:
             log(f"✓ Read {len(email_rows)} rows from the email table")
             fill_serials(email_rows, brinks.get("older_html") or [])
