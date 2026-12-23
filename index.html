@@ -418,7 +418,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.67 · 23/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.68 · 23/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -645,7 +645,6 @@ function card(it){
   const p = it.p, e = it.e, src = p || e;
   const [label, cls] = STATUS[it.status];
   const tags = [];
-  if ((p && p.plate) || (e && e.plate)) tags.push("פלטת יציקה");
   if (p && e && !devNo(e.device) && devNo(p.device)) tags.push("מספר כספת הושלם מהאקסל");
   if (p && p.override) tags.push("עודכן לפי תשובת ברינקס (אישרת)");
   const coins = hasCoins(p, e), coinUnit = coinOnly(p, e);
