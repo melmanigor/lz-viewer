@@ -418,7 +418,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.68 · 23/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.69 · 23/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -681,11 +681,11 @@ function card(it){
 /* ---------- reset requests (v1.66): Ariel's "איפוס לכספות" emails, one task per safe on the day the email was sent.
    The server publishes resets:list {items:[{id,date,at,from,device,site,img}]}. "בוצע" is kept in resets:done {id: time}, shared by both users.
    They are not part of the plan: no serial, no gaps, not in the counters or the archive. ---------- */
-let resets = [], resetsDone = {};
+let resets = [], resetsDone = {}, resetsReq = {}, resetsMailed = {};   // v1.69: resets:mailreq = send Ariel "done" (written here), resets:mailed = sent (written by the server)
 async function rstLoad(){
   try{
-    const [l, d] = await Promise.all(["resets:list", "resets:done"].map(k => rpc("lz_flag_get", { p_token: getToken(), p_key: k })));
-    resets = (l && l.items) || []; resetsDone = d || {};
+    const [l, d, q, m] = await Promise.all(["resets:list", "resets:done", "resets:mailreq", "resets:mailed"].map(k => rpc("lz_flag_get", { p_token: getToken(), p_key: k })));
+    resets = (l && l.items) || []; resetsDone = d || {}; resetsReq = q || {}; resetsMailed = m || {};
   }catch{ return; }
   render();
 }
@@ -707,7 +707,8 @@ function resetCard(r){
     <div class="ids"><div class="idrow safe"><span class="k">מספר כספת</span>${r.device ? `<span class="v">${esc(r.device)}</span>` : `<span class="v txt">${r.img ? "לא נקרא, ראה בתמונה" : "לא נמצא, ראה במייל"}</span>`}</div></div>
     <div class="chips"><span class="meta">ביקש: ${esc(r.from)} · ${dm(r.date)} בשעה ${esc(r.at)}</span></div>
     ${day !== r.date && !done ? `<div class="tags"><span class="tag">לא בוצע, עבר מיום ${DAYS[toUTC(r.date).getUTCDay()]} ${dm(r.date)}</span></div>` : ""}
-    <footer class="cfoot"><button type="button" class="rstdone${done ? " undo" : ""}" data-rst="${esc(r.id)}">${done ? "בטל סימון" : "✔ בוצע"}</button>${r.img && r.date >= addDays(todayYmd(), -20) ? `<button type="button" class="formopen" data-rimg="${esc(r.img)}">🖼 תמונה מהמייל</button>` : ""}</footer>
+    ${done && resetsMailed[r.id] ? `<div class="tags"><span class="tag">✉ נשלח מייל לאריאל ${dm(ymd(new Date(resetsMailed[r.id])))}</span></div>` : done && resetsReq[r.id] ? `<div class="tags"><span class="tag">✉ המייל לאריאל ייצא בהרצה הבאה של השרת</span></div>` : ""}
+    <footer class="cfoot"><button type="button" class="rstdone${done ? " undo" : ""}" data-rst="${esc(r.id)}">${done ? "בטל סימון" : "✔ בוצע"}</button>${done && isOwner && !resetsReq[r.id] && !resetsMailed[r.id] ? `<button type="button" class="formopen" data-rmail="${esc(r.id)}">✉ מייל לאריאל</button>` : ""}${r.img && r.date >= addDays(todayYmd(), -20) ? `<button type="button" class="formopen" data-rimg="${esc(r.img)}">🖼 תמונה מהמייל</button>` : ""}</footer>
   </article>`;
 }
 function rstBar(){   // the app opens on the next work day, so open resets are also shown on top
@@ -728,7 +729,9 @@ document.addEventListener("click", async e => {
       const keep = new Set(resets.map(r => r.id)); for (const k in cur) if (!keep.has(k)) delete cur[k];
       if (undo) delete cur[id]; else cur[id] = new Date().toISOString();
       await rpc("lz_flag_set", { p_token: getToken(), p_key: "resets:done", p_value: cur });
+      if (undo && resetsReq[id] && !resetsMailed[id]) await rstMailReq(id, false);   // not sent yet: do not send
       resetsDone = cur; render(); toast(undo ? "הסימון בוטל" : "האיפוס סומן כבוצע");
+      if (!undo && isOwner && !resetsMailed[id]) await rstMail(id, "סומן כבוצע. מייל לאריאל ייצא בהרצה הבאה של השרת");
     }catch{ d.disabled = false; toast("לא הצלחתי לשמור. נסה שוב"); }
   }
   if (p){
@@ -743,6 +746,20 @@ document.addEventListener("click", async e => {
     p.disabled = false;
   }
 });
+/* v1.69: IGOR's "בוצע" also emails Ariel, without asking (איגור, 23/12). The server sends it from the user's mailbox on its next run, once per reset.
+   "בטל סימון" before that run cancels it. A reset marked by the other user, or before this version, has a "מייל לאריאל" button instead. */
+async function rstMailReq(id, on){
+  const cur = await rpc("lz_flag_get", { p_token: getToken(), p_key: "resets:mailreq" }) || {};
+  const keep = new Set(resets.map(r => r.id)); for (const k in cur) if (!keep.has(k)) delete cur[k];
+  if (on) cur[id] = new Date().toISOString(); else delete cur[id];
+  await rpc("lz_flag_set", { p_token: getToken(), p_key: "resets:mailreq", p_value: cur });
+  resetsReq = cur;
+}
+async function rstMail(id, msg){
+  try{ await rstMailReq(id, true); render(); toast(msg); }
+  catch{ render(); toast("המייל לאריאל לא נרשם. לחץ על \"מייל לאריאל\" בכרטיס"); }
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-rmail]"); if (b){ b.disabled = true; rstMail(b.dataset.rmail, "המייל לאריאל ייצא בהרצה הבאה של השרת"); } });
 $("rpOk").onclick = () => { $("rstModal").hidden = true; };
 $("rstModal").addEventListener("click", e => { if (e.target.id === "rstModal") $("rstModal").hidden = true; });
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("rstModal").hidden = true; });
@@ -1212,7 +1229,8 @@ async function checkOwner(){
   try{ const w = await umCall("lz_whoami", { p_token: getToken() }); owner = !!(w && w.owner); }
   catch{ owner = false; }
   $("usersBtn").hidden = !owner;
-  isOwner = owner;
+  const changed = isOwner !== owner; isOwner = owner;
+  if (changed && resets.length) render();   // the "email Ariel" button is only for the owner
   if (owner){ srvLoad(); repLoad(); } else { $("srv").hidden = true; $("rep").hidden = true; }
 }
 

@@ -1265,6 +1265,7 @@ def handle_replies(plan_rows, email_rows, auto):
 # המספרים נקראים מהתמונה עם Tesseract, בחינם ועל השרת עצמו. מה שלא נקרא בוודאות מופיע עם התמונה, בלי ניחוש.
 RESETS_KEY = "resets:list"
 RESET_KEEP_DAYS = 60
+RESET_DONE_TO = "Ariel.Zakuta@brinksinc.com"   # לכאן נשלח "האיפוס בוצע", אחרי ש-IGOR לחץ "בוצע" באפליקציה
 RESET_MAILS = []   # (received, item) מאריאל, מתמלא ב-fetch_from_outlook
 RESET_RE = re.compile(r"(?<![\u0590-\u05FF])[בהול]?(?:איפוס|איפוסים|לאפס|תאפס|תאפסו|אפס)(?![\u0590-\u05FF])|\breset\b", re.I)
 OCR_DIR = HERE / "ocr"
@@ -1428,12 +1429,12 @@ def reset_request(received, item, workdir, engine):
             add(f["device"], f["name"], path)
         if looks and not found:
             unread.append(path)
-    if not out and not unread and pics:   # שום דבר לא נקרא: מראים את התמונה הגדולה ביותר (לא את הלוגו שבחתימה), ובלי קורא את כולן
+    if not out and not unread and pics and not (reply and engine):   # שום דבר לא נקרא: מראים את התמונה הגדולה ביותר (לא את הלוגו שבחתימה), ובלי קורא את כולן
         big = sorted((x for x in pics if x.stat().st_size > 4000), key=lambda x: -x.stat().st_size)
         unread = big[:1] if engine else [x for x in pics if x in big]
     for path in unread:
         out.append({"device": "", "name": "", "path": path})
-    if not out and RESET_RE.search(subject):
+    if not out and not reply and RESET_RE.search(subject):   # "תודה על האיפוס" בתשובה הוא לא בקשה חדשה
         out.append({"device": "", "name": "", "path": None})
     return out or None
 
@@ -1448,6 +1449,48 @@ def site_of_safe(device, plan):
         return next((clean(r["item"].get("site")) for r in rows if dev_no((r.get("item") or {}).get("device")) == device), "")
     except Exception:
         return ""
+
+
+def send_reset_mails():
+    """איפוסים שסימנת "בוצע" באפליקציה (resets:mailreq) -> מייל אחד לאריאל לכל בקשה שלו.
+    כל איפוס נשלח פעם אחת בלבד: נרשם גם במחשב (mailed_resets.json) וגם באתר (resets:mailed)."""
+    req = viewer_rpc("lz_flag_get", {"p_key": "resets:mailreq"}) or {}
+    if not req:
+        return
+    path = OUTPUT_DIR / "mailed_resets.json"
+    remote = viewer_rpc("lz_flag_get", {"p_key": "resets:mailed"}) or {}
+    try:
+        local = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        local = {}
+    mailed = {**remote, **local}
+    done = viewer_rpc("lz_flag_get", {"p_key": "resets:done"}) or {}
+    items = (viewer_rpc("lz_flag_get", {"p_key": RESETS_KEY}) or {}).get("items") or []
+    groups = {}
+    for i in items:
+        if i["id"] in req and i["id"] in done and i["id"] not in mailed:
+            groups.setdefault(i["id"].split("-")[0], []).append(i)
+    for mid, its in groups.items():
+        orig = next((m for _, m in RESET_MAILS if hashlib.sha1(m.EntryID.encode()).hexdigest()[:12] == mid), None)
+        lines = [f"כספת {i['device']}" + (f", {i['site']}" if i.get("site") else "") if i.get("device") else
+                 f"הבקשה מ-{i['date'][8:]}/{i['date'][5:7]} בשעה {i['at']}" for i in its]
+        mail = outlook_app().CreateItem(0)
+        mail.To = RESET_DONE_TO
+        mail.Subject = "RE: " + base_subject(orig.Subject) if orig and base_subject(orig.Subject) else "איפוס כספות: בוצע"
+        if os.name != "nt" and orig and orig.EntryID.startswith("<"):
+            mail.InReplyTo = orig.EntryID
+        head = "האיפוס בוצע:" if len(its) == 1 else "האיפוסים בוצעו:"
+        mail.HTMLBody = ("<div dir='rtl' style='font-family:Arial,sans-serif;font-size:11pt'><p>אריאל היי,</p><p>" + head + "</p><ul>" +
+                         "".join(f"<li>{html.escape(x)}</li>" for x in lines) + "</ul><p>תודה,<br>איגור</p></div>")
+        if os.name != "nt":   # ב-Outlook קביעת Body מוחקת את ה-HTML
+            mail.Body = "אריאל היי,\n\n" + head + "\n" + "\n".join("- " + x for x in lines) + "\n\nתודה,\nאיגור"
+        mail.Send()
+        now = f"{dt.datetime.now().astimezone().isoformat(timespec='seconds')}"
+        mailed.update({i["id"]: now for i in its})
+        path.write_text(json.dumps(mailed, ensure_ascii=False, indent=1), encoding="utf-8")
+        log(f"✉ Reset done email sent to {RESET_DONE_TO}: " + ", ".join(i["device"] or "(no number)" for i in its))
+    if mailed != remote:
+        viewer_rpc("lz_flag_set", {"p_key": "resets:mailed", "p_value": mailed})
 
 
 def handle_resets(plan_rows):
@@ -1839,6 +1882,10 @@ def main():
             handle_resets(plan_rows)
         except Exception as ex:
             log(f"! Checking reset requests failed: {ex}")
+        try:
+            send_reset_mails()
+        except Exception as ex:
+            log(f"! Sending the reset done email failed, will try again next run: {ex}")
 
     # אותה תכנית, אותו מייל ואותם שינויים מאושרים כמו בריצה הקודמת? לא בונים מחדש ולא שואלים שוב.
     import hashlib
