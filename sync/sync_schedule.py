@@ -234,6 +234,11 @@ def pick_brinks(cands, workdir):
     return None
 
 
+def base_subject(subject):
+    """הנושא בלי RE: / השב:"""
+    return clean(REPLY_PREFIX.sub("", subject or ""))
+
+
 def is_xlsx(a):
     return (a.FileName or "").lower().endswith((".xlsx", ".xlsm", ".xls"))
 
@@ -242,9 +247,10 @@ def is_plan_name(a):
     return any(k in (a.FileName or "") for k in PLAN_ATTACHMENT_KEYWORDS)
 
 
-def pick_plan(cands, workdir):
+def pick_plan(cands, workdir, body_subjects=None):
     """התכנית מהמייל החדש ביותר, ועליה תוכניות של יום אחד (אריאל שולח לפעמים מייל רק עם יום ראשון).
     תוכנית של יום אחד קובעת רק את היום שלה, ושאר הימים נשארים מהתכנית המלאה.
+    body_subjects: לכאן נכנסים הנושאים של מיילים שהתוכנית בגופם, כדי לזהות תשובה עליהם עם סריאלים.
     מחזיר (נתיב התכנית המלאה, רשימת קבצים של ימים בודדים מהישן לחדש)."""
     base, base_last, extras = None, "", []
     for n, (received, item) in enumerate(sorted(cands, key=lambda c: c[0], reverse=True)):
@@ -260,6 +266,8 @@ def pick_plan(cands, workdir):
             path.parent.mkdir(exist_ok=True)
             path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
             extras.append(path)
+            if body_subjects is not None:
+                body_subjects.add(base_subject(item.Subject))
             continue
         for i, a in enumerate(x for x in atts if is_xlsx(x)):
             folder = workdir / f"plan_{n}_{i}"   # לשני מיילים יכול להיות אותו שם קובץ
@@ -305,7 +313,7 @@ def fetch_from_outlook(workdir: Path):
     for name in OUTLOOK_FOLDERS:
         roots.append(ns.GetDefaultFolder(6) if name.lower() == "inbox" else ns.Folders.Item(1).Folders[name])
 
-    plan_cands, brinks_cands = [], []  # (received, item)
+    plan_cands, brinks_cands, reply_cands = [], [], []  # (received, item)
     for root in roots:
         for folder in iter_folders(root):
             try:
@@ -337,8 +345,12 @@ def fetch_from_outlook(workdir: Path):
                 if any(k in subject for k in BRINKS_SUBJECT_KEYWORDS) and not any(k in subject for k in BRINKS_SKIP_SUBJECT):
                     by_sender = not BRINKS_SENDER_KEYWORDS or any(k.lower() in sender for k in BRINKS_SENDER_KEYWORDS)
                     brinks_cands.append((by_sender, received, item))
+                elif REPLY_PREFIX.match(subject) and any(k.lower() in sender for k in BRINKS_SENDER_KEYWORDS):
+                    reply_cands.append((True, received, item))
 
-    plan_path, plan_extra = pick_plan(plan_cands, workdir)
+    plan_path, plan_extra = pick_plan(plan_cands, workdir, body_subjects := set())
+    # אלי יכול לענות עם הסריאלים ישר על המייל של אריאל, ואז הנושא הוא לא "סריאלים לכספות"
+    brinks_cands += [c for c in reply_cands if base_subject(c[2].Subject) in body_subjects and rows_from_html(c[2].HTMLBody or "")]
     brinks = pick_brinks(brinks_cands, workdir)
     return plan_path, plan_extra, brinks
 
