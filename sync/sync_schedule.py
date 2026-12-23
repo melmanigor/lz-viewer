@@ -1458,7 +1458,9 @@ def handle_resets(plan_rows):
     items, mails = cur.get("items") or [], cur.get("mails") or {}
     before = json.dumps([items, mails], sort_keys=True)
     oldest = (dt.date.today() - dt.timedelta(days=RESET_KEEP_DAYS)).isoformat()
-    items = [i for i in items if i["date"] >= oldest]
+    if any(i["date"] < oldest for i in items):   # איפוס שעוד לא סומן "בוצע" לא נמחק אף פעם
+        done = viewer_rpc("lz_flag_get", {"p_key": "resets:done"}) or {}
+        items = [i for i in items if i["date"] >= oldest or i["id"] not in done]
     mails = {k: v for k, v in mails.items() if v["date"] >= oldest}
     workdir = Path(tempfile.mkdtemp(prefix="lz_reset_"))
     plan, engine, asked = None, None, False

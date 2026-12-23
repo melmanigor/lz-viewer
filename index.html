@@ -418,7 +418,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.66 · 23/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.67 · 23/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -690,23 +690,33 @@ async function rstLoad(){
   }catch{ return; }
   render();
 }
-const resetsOf = d => resets.filter(r => r.date === d);
+// v1.67: an open reset moves on to today until "בוצע" is pressed; on Friday and Saturday it waits on Sunday. A done one stays on the day it was done.
+function rstDay(r){
+  const at = resetsDone[r.id];
+  let d = todayYmd();
+  if (at){ const t = new Date(at); d = `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`; }
+  if (d <= r.date) return r.date;
+  if (!at) while (toUTC(d).getUTCDay() > 4) d = addDays(d, 1);
+  return d;
+}
+const resetsOf = d => resets.filter(r => rstDay(r) === d);
 function resetCard(r){
-  const done = resetsDone[r.id];
-  return `<article class="card reset${done ? " done" : ""}" data-k="${esc(itemKey(r.date, r.device, r.site || r.id))}">
+  const done = resetsDone[r.id], day = rstDay(r);
+  return `<article class="card reset${done ? " done" : ""}" data-k="${esc(itemKey(day, r.device, r.site || r.id))}">
     <header class="chead"><span class="tasktag t-reset">↻ איפוס</span>${done ? `<span class="pill donepill">✔ בוצע</span>` : `<span class="pill">לביצוע</span>`}</header>
     <div class="site">${esc(r.site || "בקשת איפוס")}</div>
     <div class="ids"><div class="idrow safe"><span class="k">מספר כספת</span>${r.device ? `<span class="v">${esc(r.device)}</span>` : `<span class="v txt">${r.img ? "לא נקרא, ראה בתמונה" : "לא נמצא, ראה במייל"}</span>`}</div></div>
     <div class="chips"><span class="meta">ביקש: ${esc(r.from)} · ${dm(r.date)} בשעה ${esc(r.at)}</span></div>
+    ${day !== r.date && !done ? `<div class="tags"><span class="tag">לא בוצע, עבר מיום ${DAYS[toUTC(r.date).getUTCDay()]} ${dm(r.date)}</span></div>` : ""}
     <footer class="cfoot"><button type="button" class="rstdone${done ? " undo" : ""}" data-rst="${esc(r.id)}">${done ? "בטל סימון" : "✔ בוצע"}</button>${r.img && r.date >= addDays(todayYmd(), -20) ? `<button type="button" class="formopen" data-rimg="${esc(r.img)}">🖼 תמונה מהמייל</button>` : ""}</footer>
   </article>`;
 }
 function rstBar(){   // the app opens on the next work day, so open resets are also shown on top
   const el = $("rstBar"), open = archiveWeek ? [] : resets.filter(r => !resetsDone[r.id]);
   el.hidden = !open.length; if (!open.length) return;
-  const days = [...new Set(open.map(r => r.date))].sort();
+  const days = [...new Set(open.map(rstDay))].sort();
   el.innerHTML = `<b>↻ ${open.length === 1 ? "איפוס אחד מחכה" : open.length + " איפוסים מחכים"}</b>` + days.map(d =>
-    `<button type="button" data-day="${d}">${d === todayYmd() ? "היום" : "יום " + DAYS[toUTC(d).getUTCDay()]} ${dm(d)} (${open.filter(r => r.date === d).length})</button>`).join("");
+    `<button type="button" data-day="${d}">${d === todayYmd() ? "היום" : "יום " + DAYS[toUTC(d).getUTCDay()]} ${dm(d)} (${open.filter(r => rstDay(r) === d).length})</button>`).join("");
   el.querySelectorAll("button").forEach(b => b.onclick = () => { state.week = weekOf(b.dataset.day); pickedDay = b.dataset.day; render();
     document.querySelector("#board .card.reset")?.scrollIntoView({ behavior: "smooth", block: "center" }); });
 }
@@ -742,7 +752,7 @@ let lastVisible = [];
 function render(){
   const all = buildItems().filter(it => state.tasks.has(itemTask(it)));
   const planWeeks = buildItems().map(it => weekOf(it.date)), firstWeek = [...planWeeks].sort()[0] || "";
-  const weeks = [...new Set(planWeeks.concat(archiveWeek ? [] : resets.filter(r => !resetsDone[r.id] || weekOf(r.date) >= firstWeek).map(r => weekOf(r.date))))].sort();
+  const weeks = [...new Set(planWeeks.concat(archiveWeek ? [] : resets.filter(r => !resetsDone[r.id] || weekOf(rstDay(r)) >= firstWeek).map(r => weekOf(rstDay(r)))))].sort();
   if (!state.week || !weeks.includes(state.week)){
     const n = new Date(), t = `${n.getFullYear()}-${pad(n.getMonth()+1)}-${pad(n.getDate())}`;
     const next = [...new Set(all.map(it => it.date))].sort().find(d => d > t);   // next work day (Thu/Fri -> Sunday)
@@ -1595,7 +1605,7 @@ function srchMatch(x, q){   // x: {site, device, serial}; returns which field ma
 function srchLocal(q){
   return buildItems().filter(it => KEEP.has(itemTask(it))).map(it => { const p = it.p, e = it.e, src = p || e;
     return { date: it.date, site: src.site, task: src.task, device: (p && p.device) || (e && e.device) || "", serial: (e && e.serial) || "", local: true }; })
-    .concat(archiveWeek ? [] : resets.map(r => ({ date: r.date, site: r.site || "בקשת איפוס", task: "איפוס", device: r.device, serial: "", local: true })))
+    .concat(archiveWeek ? [] : resets.map(r => ({ date: rstDay(r), site: r.site || "בקשת איפוס", task: "איפוס", device: r.device, serial: "", local: true })))
     .filter(x => (x.hit = srchMatch(x, q)));
 }
 let srchSeq = 0, srchT = 0;
