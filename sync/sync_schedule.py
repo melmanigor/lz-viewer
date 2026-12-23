@@ -32,6 +32,7 @@ DAYS_BACK = 10                                   # כמה ימים אחורה ל
 OUTLOOK_FOLDERS = ["Inbox"]                      # תיקיות לחיפוש. "Inbox" = תיבת הדואר הנכנס (כולל תתי-תיקיות)
 PLAN_ATTACHMENT_KEYWORDS = ["תכנית התקנות", "תוכנית התקנות"]   # מילה בשם קובץ האקסל
 PLAN_SENDER_KEYWORDS = ["zakuta", "זקוטה", "ariel", "אריאל"]   # אקסל מאריאל בשם אחר (למשל תוכנית ליום אחד) נבדק לפי התוכן
+RESET_SENDER_KEYWORDS = PLAN_SENDER_KEYWORDS      # מי שולח בקשות "איפוס לכספות" (אריאל)
 BRINKS_SUBJECT_KEYWORDS = ["סריאלים", "סיראלים", "סריאל", "סיראל"]   # מילה בנושא המייל של הסריאלים (גם בכתיב אחר)
 BRINKS_SKIP_SUBJECT = ["פערים"]                  # נושאים שמדלגים עליהם (תשובות למייל הפערים)
 BRINKS_SENDER_KEYWORDS = ["brinks", "ברינקס", "zarfati", "zakuta", "צרפתי"]   # מילה בכתובת או בשם השולח (ריק = כל שולח)
@@ -314,6 +315,7 @@ def fetch_from_outlook(workdir: Path):
         roots.append(ns.GetDefaultFolder(6) if name.lower() == "inbox" else ns.Folders.Item(1).Folders[name])
 
     plan_cands, brinks_cands, reply_cands = [], [], []  # (received, item)
+    RESET_MAILS.clear()
     for root in roots:
         for folder in iter_folders(root):
             try:
@@ -341,6 +343,8 @@ def fetch_from_outlook(workdir: Path):
                 own_path = any(k in subject for k in BRINKS_SKIP_SUBJECT)
                 if any(is_plan_name(a) for a in xl) or (any(k in sender for k in PLAN_SENDER_KEYWORDS) and (xl or not own_path)):
                     plan_cands.append((received, item))
+                if any(k in sender for k in RESET_SENDER_KEYWORDS) and not xl and not own_path and not any(k in subject for k in BRINKS_SUBJECT_KEYWORDS):
+                    RESET_MAILS.append((received, item))
                 # מייל הסריאלים. לא תשובות למייל הפערים שלך (גם בהן מופיע "סריאלים לכספות").
                 if any(k in subject for k in BRINKS_SUBJECT_KEYWORDS) and not any(k in subject for k in BRINKS_SKIP_SUBJECT):
                     by_sender = not BRINKS_SENDER_KEYWORDS or any(k.lower() in sender for k in BRINKS_SENDER_KEYWORDS)
@@ -1255,6 +1259,255 @@ def handle_replies(plan_rows, email_rows, auto):
         path.write_text(json.dumps(sorted(seen_reply_ids() | set(seen))), encoding="utf-8")
 
 
+# ================================================================ Reset requests (v1.66)
+# אריאל שולח "תעלה בבקשה איפוס לכספות האלו", ולכל כספת צילום של שורה ממערכת הניטור.
+# כל כספת נכנסת ללוז כמשימת "איפוס" ביום שבו נשלח המייל (המפתח resets:list באתר). "בוצע" מסומן באפליקציה (resets:done).
+# המספרים נקראים מהתמונה עם Tesseract, בחינם ועל השרת עצמו. מה שלא נקרא בוודאות מופיע עם התמונה, בלי ניחוש.
+RESETS_KEY = "resets:list"
+RESET_KEEP_DAYS = 60
+RESET_MAILS = []   # (received, item) מאריאל, מתמלא ב-fetch_from_outlook
+RESET_RE = re.compile(r"(?<![\u0590-\u05FF])[בהול]?(?:איפוס|איפוסים|לאפס|תאפס|תאפסו|אפס)(?![\u0590-\u05FF])|\breset\b", re.I)
+OCR_DIR = HERE / "ocr"
+_PYPI = "https://files.pythonhosted.org/packages/"
+_TESS = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/"
+OCR_FILES = [   # גרסאות קבועות עם חתימה: קובץ שונה לא ייטען. Python 3.12 על Linux 64 ביט (Mint 22 / Ubuntu 24.04)
+    (_PYPI + "81/1f/b856cc14973005ed41680bc1a9709a6c2ce5bff8eb9cead7bf3b365154f8/tesserocr-2.13.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+     "a3e260356d153c080b1af169ea5858a3abfe71c86765b0aea32251295183dceb"),
+    (_PYPI + "e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+     "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca"),
+    (_TESS + "eng.traineddata", "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"),
+    (_TESS + "heb.traineddata", "11f9e43ab227f786352a50f75c94c2e9906f1baba86d93276da19da7ce0904db"),
+]
+
+
+def ocr_engine():
+    """(tesserocr, PIL.Image), או None אם אי אפשר לקרוא תמונות במחשב הזה.
+    בפעם הראשונה מוריד את הקורא (כ-18MB) לתיקייה ocr ליד הסקריפט. בלי sudo ובלי להתקין כלום במערכת."""
+    import platform
+    if not (sys.platform == "linux" and platform.machine() == "x86_64" and sys.version_info[:2] == (3, 12)):
+        return None
+    try:
+        if not (OCR_DIR / "ready").exists():
+            import io
+            import shutil
+            import urllib.request
+            import zipfile
+            log("  Downloading the picture reader (one time)")
+            tmp = OCR_DIR.with_name("ocr.new")
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir()
+            for url, sha in OCR_FILES:
+                with urllib.request.urlopen(url, timeout=60) as r:
+                    data = r.read()
+                if hashlib.sha256(data).hexdigest() != sha:
+                    raise RuntimeError(f"checksum mismatch: {url.rsplit('/', 1)[-1]}")
+                if url.endswith(".whl"):
+                    zipfile.ZipFile(io.BytesIO(data)).extractall(tmp)
+                else:
+                    (tmp / url.rsplit("/", 1)[-1]).write_bytes(data)
+            (tmp / "ready").write_text("ok")
+            shutil.rmtree(OCR_DIR, ignore_errors=True)
+            tmp.rename(OCR_DIR)
+        if str(OCR_DIR) not in sys.path:
+            sys.path.insert(0, str(OCR_DIR))
+        import tesserocr
+        from PIL import Image
+        return tesserocr, Image
+    except Exception as ex:
+        log(f"  (The picture reader is not available: {ex})")
+        return None
+
+
+def read_safes_picture(path, engine):
+    """מספרי הכספות בצילום של מערכת הניטור: העמודה השמאלית ("מספר כספת").
+    מחזיר (רשימת {device, name}, האם זה נראה כמו צילום של המערכת). מספר נכנס רק אם שתי קריאות בגדלים שונים מסכימות עליו."""
+    T, Image = engine
+    im = Image.open(path).convert("L")
+    if im.width < 200 or im.height < 25:
+        return [], False
+    reads, looks = [], False
+    for k in (2, 3):
+        with T.PyTessBaseAPI(path=str(OCR_DIR), lang="eng", psm=11) as api:   # 11 = טקסט מפוזר. מצב "בלוק" מבלבל כאן 5 ו-9
+            api.SetImage(im.resize((im.width * k, im.height * k), Image.LANCZOS))
+            api.Recognize()
+            words = []
+            for w in T.iterate_level(api.GetIterator(), T.RIL.WORD):
+                try:
+                    words.append(((w.GetUTF8Text(T.RIL.WORD) or "").strip(), [v // k for v in w.BoundingBox(T.RIL.WORD)]))
+                except Exception:
+                    continue
+        looks = looks or any(t == "XML" or re.fullmatch(r"\d\d/\d\d/\d{4}", t) for t, _ in words)
+        reads.append([(t, b) for t, b in words if re.fullmatch(r"\d{5}|\d{11}", t) and (b[0] + b[2]) / 2 < im.width * 0.2])
+    out = []
+    for t, b in reads[1]:
+        if not any(t == t2 and abs(b[1] - b2[1]) < 8 for t2, b2 in reads[0]):
+            continue
+        name = ""
+        try:
+            mid, half = (b[1] + b[3]) // 2, max(12, b[3] - b[1] + 3)
+            cell = im.crop((b[2] + int(im.width * .012), max(0, mid - half), b[2] + int(im.width * .105), min(im.height, mid + half)))
+            with T.PyTessBaseAPI(path=str(OCR_DIR), lang="heb", psm=7) as api:
+                api.SetImage(cell.resize((cell.width * 3, cell.height * 3), Image.LANCZOS))
+                name = tidy_name(api.GetUTF8Text())
+        except Exception:
+            pass
+        out.append({"device": t, "name": name})
+    return out, looks
+
+
+def tidy_name(t):
+    """"...וס מאפייה תל אביב SC" -> "מאפייה תל אביב": בלי המילה שנחתכה ליד שלוש הנקודות ובלי אותיות לועזיות ומספרים."""
+    t = clean(re.sub(r"[\u200e\u200f]", "", t or ""))
+    t = re.sub(r"^(?:\.{2,}|…)[\u0590-\u05FF]+\s", "", t)
+    return clean(" ".join(w for w in t.split() if len(re.findall(r"[\u0590-\u05FF]", w)) > 1))
+
+
+def attachment_cid(a):
+    cid = getattr(a, "ContentId", None)
+    if cid is None:
+        try:   # Outlook ב-Windows
+            cid = a.PropertyAccessor.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x3712001F")
+        except Exception:
+            cid = ""
+    return (cid or "").lower()
+
+
+def reset_request(received, item, workdir, engine):
+    """בקשת איפוס מתוך מייל אחד: רשימת {device, name, path}. None = המייל הוא לא בקשת איפוס."""
+    body, subject = item.HTMLBody or "", item.Subject or ""
+    reply = bool(REPLY_PREFIX.match(subject))
+    top = re.split(r"(?i)>\s*(?:From|מאת)\s*:", body, maxsplit=1)[0] if reply else body   # בתשובה: רק מה שמעל המייל המצוטט
+    no_tables = re.sub(r"(?is)<table[^>]*>.*?</table>", " ", top)
+    text = re.split(r"\n\s*בברכה", reply_top_text(no_tables), maxsplit=1)[0]
+    if not (RESET_RE.search(text) or (not reply and RESET_RE.search(subject))):
+        return None
+    if rows_from_html(body) or plan_from_body(body, subject, received):   # לוז או סריאלים שיש בהם הערת איפוס
+        return None
+    out, have = [], set()
+
+    def add(device, name="", path=None):
+        if device and device in have:
+            return
+        have.add(device)
+        out.append({"device": device, "name": name, "path": path})
+    p = TableParser(); p.feed(top)
+    for grid in p.tables:   # טבלה אמיתית (לא תמונה) עם עמודת "מספר כספת"
+        for h, row in enumerate(grid):
+            c = next((i for i, x in enumerate(row) if "מספר כספת" in clean(x)), -1)
+            if c < 0:
+                continue
+            n = next((i for i, x in enumerate(row) if clean(x) in ("שם כספת", "שם אתר")), -1)
+            for r in grid[h + 1:]:
+                if c < len(r) and re.fullmatch(r"\d{5}|\d{11}", clean(r[c])):
+                    add(clean(r[c]), clean(r[n]) if 0 <= n < len(r) else "")
+            break
+    for m in SAFE_NO_RE.finditer(text):
+        add(m.group(1))
+    cids = {c.lower() for c in re.findall(r"(?i)cid:([^\"'\s>]+)", top)}
+    pics = []
+    atts = getattr(item, "InlineImages", None) or item.Attachments
+    for i in range(atts.Count):
+        a = atts.Item(i + 1)
+        if not (a.FileName or "").lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp")):
+            continue
+        cid = attachment_cid(a)
+        if reply and cid and cid not in cids:   # תמונה מהמייל המצוטט
+            continue
+        path = workdir / f"reset_{hashlib.sha1(item.EntryID.encode()).hexdigest()[:8]}_{i}{Path(a.FileName).suffix.lower()}"
+        a.SaveAsFile(str(path))
+        pics.append(path)
+    unread = []
+    for path in pics:
+        found, looks = [], False
+        if engine:
+            try:
+                found, looks = read_safes_picture(path, engine)
+            except Exception as ex:
+                log(f"  (Reading a picture failed: {ex})")
+        for f in found:
+            add(f["device"], f["name"], path)
+        if looks and not found:
+            unread.append(path)
+    if not out and not unread and pics:   # שום דבר לא נקרא: מראים את התמונה הגדולה ביותר (לא את הלוגו שבחתימה), ובלי קורא את כולן
+        big = sorted((x for x in pics if x.stat().st_size > 4000), key=lambda x: -x.stat().st_size)
+        unread = big[:1] if engine else [x for x in pics if x in big]
+    for path in unread:
+        out.append({"device": "", "name": "", "path": path})
+    if not out and RESET_RE.search(subject):
+        out.append({"device": "", "name": "", "path": None})
+    return out or None
+
+
+def site_of_safe(device, plan):
+    """שם האתר לפי מספר הכספת: מהתכנית, ואם אין, מארכיון השבועות."""
+    hit = next((p for p in plan if dev_no(p.get("device")) == device), None)
+    if hit:
+        return clean(hit["site"])
+    try:
+        rows = viewer_rpc("lz_search", {"p_q": device}) or []
+        return next((clean(r["item"].get("site")) for r in rows if dev_no((r.get("item") or {}).get("device")) == device), "")
+    except Exception:
+        return ""
+
+
+def handle_resets(plan_rows):
+    """מיילים חדשים מאריאל עם בקשת איפוס -> משימות באתר. מה שכבר באתר לא נקרא שוב."""
+    if not RESET_MAILS:
+        return
+    cur = viewer_rpc("lz_flag_get", {"p_key": RESETS_KEY}) or {}   # אם הקריאה נכשלת לא כותבים, כדי לא למחוק
+    items, mails = cur.get("items") or [], cur.get("mails") or {}
+    before = json.dumps([items, mails], sort_keys=True)
+    oldest = (dt.date.today() - dt.timedelta(days=RESET_KEEP_DAYS)).isoformat()
+    items = [i for i in items if i["date"] >= oldest]
+    mails = {k: v for k, v in mails.items() if v["date"] >= oldest}
+    workdir = Path(tempfile.mkdtemp(prefix="lz_reset_"))
+    plan, engine, asked = None, None, False
+    for received, item in sorted(RESET_MAILS, key=lambda m: m[0]):
+        mid = hashlib.sha1(item.EntryID.encode()).hexdigest()[:12]
+        old = mails.get(mid)
+        if old and not old.get("retry"):
+            continue
+        # הקורא נטען רק כשיש באמת בקשת איפוס, לא בשביל כל מייל של אריאל
+        if not (RESET_RE.search(item.Subject or "") or RESET_RE.search(re.sub(r"<[^>]+>", " ", item.HTMLBody or ""))):
+            continue
+        if not asked:
+            engine, asked = ocr_engine(), True
+        if old and not engine:
+            continue
+        found = reset_request(received, item, workdir, engine)
+        if not found:
+            continue
+        plan = parse_plan(plan_rows) if plan is None else plan
+        day = received.date().isoformat()
+        new, uploaded = [], {}
+        for n, f in enumerate(found):
+            it = {"id": f"{mid}-{f['device'] or 'x' + str(n)}", "date": day, "at": f"{received:%H:%M}", "from": clean(item.SenderName),
+                  "device": f["device"], "site": (site_of_safe(f["device"], plan) if f["device"] else "") or f["name"]}
+            if f["path"]:
+                if f["path"] not in uploaded:
+                    key = f"reset:{mid}-{len(uploaded)}"
+                    try:
+                        viewer_rpc("lz_form_put", {"p_key": key, "p_week": day, "p_name": f["path"].name,
+                                                   "p_pdf_b64": base64.b64encode(f["path"].read_bytes()).decode()})
+                        uploaded[f["path"]] = key
+                    except Exception as ex:
+                        log(f"  (Uploading the picture of a reset request failed: {ex})")
+                if f["path"] in uploaded:
+                    it["img"] = uploaded[f["path"]]
+            new.append(it)
+        items = [i for i in items if not i["id"].startswith(mid + "-")] + new
+        mails[mid] = {"date": day}
+        if not engine and any(not f["device"] for f in found):   # יש תמונה ואין קורא: ננסה שוב בהרצה הבאה
+            mails[mid]["retry"] = True
+        log(f"🔄 Reset request from {received:%d/%m %H:%M}: " + ", ".join(f"{i['device'] or '(number only in the picture)'} {i['site']}".strip() for i in new))
+        if not old:
+            notify(f"בקשת איפוס מאריאל: {len(new)} כספות" if len(new) > 1 else "בקשת איפוס מאריאל: כספת אחת",
+                   ", ".join(i["device"] or "המספר בתמונה" for i in new) + f" ({received:%d/%m %H:%M})")
+    if json.dumps([items, mails], sort_keys=True) != before:
+        viewer_rpc("lz_flag_set", {"p_key": RESETS_KEY, "p_value": {"items": items, "mails": mails, "updated": f"{dt.datetime.now():%d/%m/%Y %H:%M}"}})
+        log("✓ Reset tasks published to the site")
+
+
 # ================================================================ Technician viewer
 UPDATE_URL = "https://raw.githubusercontent.com/melmanigor/lz-viewer/main/sync/"
 UPDATE_FILES = ["sync_schedule.py", "mail_imap.py", "schedule_template.html", "README.md"]   # viewer_config.json וקבצי ה-bat לא מתעדכנים
@@ -1578,6 +1831,12 @@ def main():
             apply_reply_devices(email_rows)   # מה שנקלט עכשיו נכנס כבר להרצה הזו
         except Exception as ex:
             log(f"! Checking Brinks replies failed: {ex}")
+
+    if not local and VIEWER_CONFIG.exists():   # בקשות איפוס מאריאל: משימה ביום שבו נשלח המייל. לא תלוי בלוז עצמו
+        try:
+            handle_resets(plan_rows)
+        except Exception as ex:
+            log(f"! Checking reset requests failed: {ex}")
 
     # אותה תכנית, אותו מייל ואותם שינויים מאושרים כמו בריצה הקודמת? לא בונים מחדש ולא שואלים שוב.
     import hashlib

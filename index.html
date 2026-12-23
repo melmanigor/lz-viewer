@@ -52,6 +52,18 @@
 .card.done{opacity:.8}
 .pill.donepill{background:#059669;color:#fff}
 .formopen{padding:2px 10px;font-size:.8rem}
+.tasktag.t-reset{background:#ccfbf1;color:#0f766e;box-shadow:inset 0 0 0 1.5px #5eead4}
+.card.reset{--c:#0d9488;--cs:#ccfbf1}
+.card.reset .idrow.safe .v.txt{font-family:inherit;font-size:.95rem}
+.rst-bar{background:#ccfbf1;color:#134e4a;border:1px solid #5eead4;border-inline-start:6px solid #0d9488;border-radius:12px;padding:10px 14px;margin:8px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.rst-bar button,.rstdone{font:inherit;font-weight:700;border:0;border-radius:999px;background:#0f766e;color:#fff;padding:7px 16px;cursor:pointer}
+.rstdone.undo{background:transparent;color:inherit;border:1px solid currentColor}
+.rstdone:disabled{opacity:.6}
+#rstModal{grid-template-columns:minmax(0,1fr)}
+.modal.rst-pic{max-width:1100px;box-sizing:border-box}
+.rst-pic .scroll{overflow-x:auto;direction:ltr;margin:0 0 14px;border:1px solid var(--line);border-radius:8px}
+.rst-pic img{display:block;min-width:900px;width:100%}
+@media (prefers-color-scheme: dark){.tasktag.t-reset{background:#134e4a;color:#ccfbf1}.card.reset{--c:#2dd4bf;--cs:#134e4a}.rst-bar{background:#0f2f2c;color:#ccfbf1;border-color:#0f766e}}
 .diffs{border-radius:10px}
 @media (prefers-color-scheme: dark){.sfchip.out{background:#0f2e1c;color:#bbf7d0}.sfchip.none{background:#1e293b;color:#94a3b8}.fchip.sent{background:#0f2e1c;color:#bbf7d0}.fchip.missing{background:#3a1d1b;color:#fecaca}.card{box-shadow:none}}
 @media (max-width:380px){.ids{grid-template-columns:1fr}}
@@ -378,6 +390,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
   <div class="banner pub" id="pubBar" hidden><span id="pubMsg">שינית את הלוז במכשיר הזה. עוד לא פורסם.</span><button class="btn primary" id="pubBtn" type="button">פרסם לשנינו</button></div>
   <div class="banner pub" id="arcBar" hidden><span id="arcMsg"></span><button class="btn" id="arcBack" type="button">חזרה ללוז הנוכחי</button></div>
   <div class="eilat" id="eilat" role="alert" hidden></div>
+  <div class="rst-bar" id="rstBar" role="status" hidden></div>
   <div class="eilat stockwarn" id="stockwarn" role="alert" hidden></div>
   <div class="banner" id="banner" hidden style="display:none!important"></div>
 
@@ -405,12 +418,15 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.65 · 23/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.66 · 23/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
   <h2 id="smT"></h2><div id="smL" class="sm-list"></div>
   <button class="btn primary" id="smOk" type="button">סגור</button></div></div>
+<div class="modal-bg" id="rstModal" hidden><div class="modal rst-pic" role="dialog" aria-modal="true" aria-labelledby="rpT">
+  <h2 id="rpT">התמונה מהמייל של אריאל</h2><div class="scroll"><img id="rpI" alt="צילום מהמייל עם פרטי הכספת"></div>
+  <button class="btn primary" id="rpOk" type="button">סגור</button></div></div>
 <div class="modal-bg" id="usersModal" hidden><div class="modal um" role="dialog" aria-modal="true" aria-labelledby="umT">
   <h2 id="umT">ניהול משתמשים</h2>
   <div class="um-list" id="umList"></div>
@@ -663,10 +679,70 @@ function card(it){
   </article>`;
 }
 
+/* ---------- reset requests (v1.66): Ariel's "איפוס לכספות" emails, one task per safe on the day the email was sent.
+   The server publishes resets:list {items:[{id,date,at,from,device,site,img}]}. "בוצע" is kept in resets:done {id: time}, shared by both users.
+   They are not part of the plan: no serial, no gaps, not in the counters or the archive. ---------- */
+let resets = [], resetsDone = {};
+async function rstLoad(){
+  try{
+    const [l, d] = await Promise.all(["resets:list", "resets:done"].map(k => rpc("lz_flag_get", { p_token: getToken(), p_key: k })));
+    resets = (l && l.items) || []; resetsDone = d || {};
+  }catch{ return; }
+  render();
+}
+const resetsOf = d => resets.filter(r => r.date === d);
+function resetCard(r){
+  const done = resetsDone[r.id];
+  return `<article class="card reset${done ? " done" : ""}" data-k="${esc(itemKey(r.date, r.device, r.site || r.id))}">
+    <header class="chead"><span class="tasktag t-reset">↻ איפוס</span>${done ? `<span class="pill donepill">✔ בוצע</span>` : `<span class="pill">לביצוע</span>`}</header>
+    <div class="site">${esc(r.site || "בקשת איפוס")}</div>
+    <div class="ids"><div class="idrow safe"><span class="k">מספר כספת</span>${r.device ? `<span class="v">${esc(r.device)}</span>` : `<span class="v txt">${r.img ? "לא נקרא, ראה בתמונה" : "לא נמצא, ראה במייל"}</span>`}</div></div>
+    <div class="chips"><span class="meta">ביקש: ${esc(r.from)} · ${dm(r.date)} בשעה ${esc(r.at)}</span></div>
+    <footer class="cfoot"><button type="button" class="rstdone${done ? " undo" : ""}" data-rst="${esc(r.id)}">${done ? "בטל סימון" : "✔ בוצע"}</button>${r.img && r.date >= addDays(todayYmd(), -20) ? `<button type="button" class="formopen" data-rimg="${esc(r.img)}">🖼 תמונה מהמייל</button>` : ""}</footer>
+  </article>`;
+}
+function rstBar(){   // the app opens on the next work day, so open resets are also shown on top
+  const el = $("rstBar"), open = archiveWeek ? [] : resets.filter(r => !resetsDone[r.id]);
+  el.hidden = !open.length; if (!open.length) return;
+  const days = [...new Set(open.map(r => r.date))].sort();
+  el.innerHTML = `<b>↻ ${open.length === 1 ? "איפוס אחד מחכה" : open.length + " איפוסים מחכים"}</b>` + days.map(d =>
+    `<button type="button" data-day="${d}">${d === todayYmd() ? "היום" : "יום " + DAYS[toUTC(d).getUTCDay()]} ${dm(d)} (${open.filter(r => r.date === d).length})</button>`).join("");
+  el.querySelectorAll("button").forEach(b => b.onclick = () => { state.week = weekOf(b.dataset.day); pickedDay = b.dataset.day; render();
+    document.querySelector("#board .card.reset")?.scrollIntoView({ behavior: "smooth", block: "center" }); });
+}
+document.addEventListener("click", async e => {
+  const d = e.target.closest("[data-rst]"), p = e.target.closest("[data-rimg]");
+  if (d){
+    const id = d.dataset.rst, undo = !!resetsDone[id]; d.disabled = true;
+    try{
+      const cur = await rpc("lz_flag_get", { p_token: getToken(), p_key: "resets:done" }) || {};   // re-read: the other user may have marked one too
+      const keep = new Set(resets.map(r => r.id)); for (const k in cur) if (!keep.has(k)) delete cur[k];
+      if (undo) delete cur[id]; else cur[id] = new Date().toISOString();
+      await rpc("lz_flag_set", { p_token: getToken(), p_key: "resets:done", p_value: cur });
+      resetsDone = cur; render(); toast(undo ? "הסימון בוטל" : "האיפוס סומן כבוצע");
+    }catch{ d.disabled = false; toast("לא הצלחתי לשמור. נסה שוב"); }
+  }
+  if (p){
+    p.disabled = true;
+    try{
+      const r = await rpc("lz_form_get", { p_token: getToken(), p_key: p.dataset.rimg });
+      if (!r || !r.pdf) throw 0;
+      const ext = (r.name || "").split(".").pop().toLowerCase();
+      $("rpI").src = `data:image/${{ jpg: "jpeg", jpeg: "jpeg", gif: "gif", bmp: "bmp" }[ext] || "png"};base64,${r.pdf}`;
+      $("rstModal").hidden = false; $("rpOk").focus();
+    }catch{ toast("לא הצלחתי לפתוח את התמונה"); }
+    p.disabled = false;
+  }
+});
+$("rpOk").onclick = () => { $("rstModal").hidden = true; };
+$("rstModal").addEventListener("click", e => { if (e.target.id === "rstModal") $("rstModal").hidden = true; });
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("rstModal").hidden = true; });
+
 let lastVisible = [];
 function render(){
   const all = buildItems().filter(it => state.tasks.has(itemTask(it)));
-  const weeks = [...new Set(buildItems().map(it => weekOf(it.date)))].sort();
+  const planWeeks = buildItems().map(it => weekOf(it.date)), firstWeek = [...planWeeks].sort()[0] || "";
+  const weeks = [...new Set(planWeeks.concat(archiveWeek ? [] : resets.filter(r => !resetsDone[r.id] || weekOf(r.date) >= firstWeek).map(r => weekOf(r.date))))].sort();
   if (!state.week || !weeks.includes(state.week)){
     const n = new Date(), t = `${n.getFullYear()}-${pad(n.getMonth()+1)}-${pad(n.getDate())}`;
     const next = [...new Set(all.map(it => it.date))].sort().find(d => d > t);   // next work day (Thu/Fri -> Sunday)
@@ -684,13 +760,15 @@ function render(){
   const count = k => items.filter(i => i.status === k).length;
   $("stats").innerHTML = Object.entries(STATUS).map(([k,[l,c]]) => `<button type="button" class="stat ${c}" data-k="${k}" title="לחץ לרשימה"><span class="dot"></span><b>${count(k)}</b>${l}</button>`).join("");
 
-  const days = []; for (let i = 0; i < 7; i++){ const d = addDays(state.week, i); const di = items.filter(x => x.date === d); if (di.length) days.push([d, di]); }
+  const days = []; for (let i = 0; i < 7; i++){ const d = addDays(state.week, i); const di = items.filter(x => x.date === d); if (di.length || resetsOf(d).length) days.push([d, di]); }
   $("board").style.setProperty("--n", Math.max(days.length,1));
   if (!days.length) days.push([state.week, []]);
   $("board").innerHTML = days.map(([d, di]) => {
     let html = `<div class="day" data-date="${d}"><div class="dayhead"><h3>יום ${DAYS[toUTC(d).getUTCDay()]}${isTemp(d) ? ` <span class="temp" title="לפי המייל המוקדם של אריאל. יתעדכן כשהתכנית המלאה תגיע">לוז זמני</span>` : ""}</h3><span class="d">${dm(d)}</span></div>`;
-    if (!di.length) html += `<div class="empty">אין משימות</div>`;
+    const rs = resetsOf(d);
+    if (!di.length && !rs.length) html += `<div class="empty">אין משימות</div>`;
     for (const it of di) html += card(it);
+    for (const x of rs) html += resetCard(x);
     return html + `</div>`;
   }).join("");
 
@@ -702,7 +780,7 @@ function render(){
   const b = $("banner");
   b.hidden = !state.sample;
   b.textContent = SOURCE.banner || "";
-  eilatBanner(items); stockBanner();
+  eilatBanner(items); stockBanner(); rstBar();
   if (!$("planStatus").textContent || state.sample) $("planStatus").textContent = state.planName ? `${state.planName}: ${state.plan.length} שורות` : "";
 }
 
@@ -780,6 +858,7 @@ function noteHtml(p, task){
 function scheduleText(){
   const byDay = {};
   for (const it of lastVisible) (byDay[it.date] ||= []).push(it);
+  for (let i = 0; i < 7; i++){ const d = addDays(state.week, i); if (resetsOf(d).length) byDay[d] ||= []; }
   let out = `לוז התקנות ${dm(state.week)}–${dm(addDays(state.week,6))}\n`;
   for (const d of Object.keys(byDay).sort()){
     out += `\nיום ${DAYS[toUTC(d).getUTCDay()]} ${dm(d)}\n`;
@@ -789,6 +868,7 @@ function scheduleText(){
       const warn = it.status === "ok" || it.status === "pending" ? "" : ` (${STATUS[it.status][0]})`;
       out += `- ${src.site} | ${src.task} | ${src.model} | כספת ${(it.p && it.p.device) || (it.e && it.e.device) || "—"}${serial}${warn}\n`;
     }
+    for (const r of resetsOf(d)) out += `- ${r.site || "בקשת איפוס"} | איפוס | כספת ${r.device || "—"}${resetsDone[r.id] ? " (בוצע)" : ""}\n`;
   }
   return out;
 }
@@ -1072,7 +1152,7 @@ async function load(){
     for (const k in mailFlags) delete mailFlags[k];
     for (const k in formFlags) delete formFlags[k];
     state.week = null; boot(); state.sample = false;
-    repApply(); loadWeeks(); eilatPopup(); safesStart(); fillFromArchive();
+    repApply(); rstLoad(); loadWeeks(); eilatPopup(); safesStart(); fillFromArchive();
   }catch(e){ msg.textContent = "אין חיבור כרגע. נסה לרענן בעוד רגע."; }
 }
 // ask the browser not to evict the saved login when the phone is low on space
@@ -1314,10 +1394,10 @@ function applyDay(){
   }
   document.querySelectorAll("#board .day").forEach(c => { c.hidden = pickedDay !== "week" && c.dataset.date !== pickedDay; });
   $("board").classList.toggle("one", pickedDay !== "week");
-  const count = d => lastVisible.filter(i => i.date === d).length;
+  const count = d => lastVisible.filter(i => i.date === d).length + resetsOf(d).length;
   $("dayTabs").innerHTML = dates.map(d => `<button type="button" data-day="${d}" aria-pressed="${pickedDay === d}" class="${d === todayYmd() ? "today" : ""}">
       <span>${d === todayYmd() ? "היום" : DAYS[toUTC(d).getUTCDay()]}</span><small>${dm(d)}</small><span class="n">${count(d)} משימות</span></button>`).join("")
-    + `<button type="button" data-day="week" aria-pressed="${pickedDay === "week"}"><span>כל השבוע</span><small>${dates.length} ימים</small><span class="n">${lastVisible.length} משימות</span></button>`;
+    + `<button type="button" data-day="week" aria-pressed="${pickedDay === "week"}"><span>כל השבוע</span><small>${dates.length} ימים</small><span class="n">${dates.reduce((n, d) => n + count(d), 0)} משימות</span></button>`;
   $("dayTabs").querySelectorAll("button").forEach(b => b.onclick = () => { pickedDay = b.dataset.day; applyDay(); window.scrollTo({ top: 0, behavior: "smooth" }); });
 }
 /* ---------- signed survey forms: the PC script publishes forms:<week> {items:{key:{st:"sent"|"missing",at,form}}, updated} ---------- */
@@ -1352,7 +1432,7 @@ async function openForm(key, btn){
   }catch{ toast("לא הצלחתי לפתוח את הטופס"); }
   btn.textContent = was; btn.disabled = false;
 }
-document.addEventListener("click", e => { const b = e.target.closest(".formopen"); if (b) openForm(b.dataset.fk, b); });
+document.addEventListener("click", e => { const b = e.target.closest(".formopen[data-fk]"); if (b) openForm(b.dataset.fk, b); });
 function updateFormsSum(){
   const el = $("formsSum"); if (!el) return;
   const f = formFlags[state.week];
@@ -1515,6 +1595,7 @@ function srchMatch(x, q){   // x: {site, device, serial}; returns which field ma
 function srchLocal(q){
   return buildItems().filter(it => KEEP.has(itemTask(it))).map(it => { const p = it.p, e = it.e, src = p || e;
     return { date: it.date, site: src.site, task: src.task, device: (p && p.device) || (e && e.device) || "", serial: (e && e.serial) || "", local: true }; })
+    .concat(archiveWeek ? [] : resets.map(r => ({ date: r.date, site: r.site || "בקשת איפוס", task: "איפוס", device: r.device, serial: "", local: true })))
     .filter(x => (x.hit = srchMatch(x, q)));
 }
 let srchSeq = 0, srchT = 0;
