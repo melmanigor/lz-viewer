@@ -1453,24 +1453,50 @@ def site_of_safe(device, plan):
 
 def send_reset_mails():
     """איפוסים שסימנת "בוצע" באפליקציה (resets:mailreq) -> מייל אחד לאריאל לכל בקשה שלו.
-    כל איפוס נשלח פעם אחת בלבד: נרשם גם במחשב (mailed_resets.json) וגם באתר (resets:mailed)."""
+    כל איפוס נשלח פעם אחת בלבד: נרשם גם במחשב (mailed_resets.json) וגם באתר (resets:mailed).
+    צילום מ-Nayax שצורף באפליקציה (resets:shots) יוצא עם המייל. צורף אחרי שהמייל כבר יצא: מייל נוסף רק עם הצילום (resets:shotsmailed)."""
     req = viewer_rpc("lz_flag_get", {"p_key": "resets:mailreq"}) or {}
     if not req:
         return
     path = OUTPUT_DIR / "mailed_resets.json"
     remote = viewer_rpc("lz_flag_get", {"p_key": "resets:mailed"}) or {}
-    try:
-        local = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        local = {}
-    mailed = {**remote, **local}
+    shots = viewer_rpc("lz_flag_get", {"p_key": "resets:shots"}) or {}   # {id: {key, at}}
+    shots_path = OUTPUT_DIR / "mailed_reset_shots.json"
+    shots_remote = viewer_rpc("lz_flag_get", {"p_key": "resets:shotsmailed"}) or {}
+
+    def saved(p):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+    mailed = {**remote, **saved(path)}
+    shots_mailed = {**shots_remote, **saved(shots_path)}
     done = viewer_rpc("lz_flag_get", {"p_key": "resets:done"}) or {}
     items = (viewer_rpc("lz_flag_get", {"p_key": RESETS_KEY}) or {}).get("items") or []
     groups = {}
     for i in items:
-        if i["id"] in req and i["id"] in done and i["id"] not in mailed:
-            groups.setdefault(i["id"].split("-")[0], []).append(i)
-    for mid, its in groups.items():
+        if i["id"] not in req or i["id"] not in done:
+            continue
+        shot = shots.get(i["id"])
+        i["_shot"] = shot if shot and shots_mailed.get(i["id"]) != shot["at"] else None
+        first = i["id"] not in mailed
+        if first or i["_shot"]:
+            groups.setdefault((i["id"].split("-")[0], first), []).append(i)
+    for (mid, first), its in groups.items():
+        pics = {}
+        for i in its:
+            if i["_shot"]:
+                f = viewer_rpc("lz_form_get", {"p_key": i["_shot"]["key"]})
+                if f and f.get("pdf"):
+                    p = Path(tempfile.mkdtemp(prefix="lz_shot_")) / f"Nayax {i['device'] or i['date']}.jpg"
+                    p.write_bytes(base64.b64decode(f["pdf"]))
+                    pics[i["id"]] = p
+                else:
+                    log(f"  (The Nayax picture of {i['device']} is no longer on the site)")
+        if not first:
+            its = [i for i in its if i["id"] in pics]
+            if not its:
+                continue
         orig = next((m for _, m in RESET_MAILS if hashlib.sha1(m.EntryID.encode()).hexdigest()[:12] == mid), None)
         lines = [f"כספת {i['device']}" + (f", {i['site']}" if i.get("site") else "") if i.get("device") else
                  f"הבקשה מ-{i['date'][8:]}/{i['date'][5:7]} בשעה {i['at']}" for i in its]
@@ -1480,17 +1506,29 @@ def send_reset_mails():
         if os.name != "nt" and orig and orig.EntryID.startswith("<"):
             mail.InReplyTo = orig.EntryID
         head = "האיפוס בוצע:" if len(its) == 1 else "האיפוסים בוצעו:"
+        if not first:
+            head = "מצורף צילום מ-Nayax לאיפוס שבוצע:" if len(its) == 1 else "מצורפים צילומים מ-Nayax לאיפוסים שבוצעו:"
+        elif pics:
+            lines = [x + (" (מצורף צילום מ-Nayax)" if i["id"] in pics else "") for x, i in zip(lines, its)]
+        for p in pics.values():
+            mail.Attachments.Add(str(p))
         mail.HTMLBody = ("<div dir='rtl' style='font-family:Arial,sans-serif;font-size:11pt'><p>אריאל היי,</p><p>" + head + "</p><ul>" +
                          "".join(f"<li>{html.escape(x)}</li>" for x in lines) + "</ul><p>תודה,<br>איגור</p></div>")
         if os.name != "nt":   # ב-Outlook קביעת Body מוחקת את ה-HTML
             mail.Body = "אריאל היי,\n\n" + head + "\n" + "\n".join("- " + x for x in lines) + "\n\nתודה,\nאיגור"
         mail.Send()
         now = f"{dt.datetime.now().astimezone().isoformat(timespec='seconds')}"
-        mailed.update({i["id"]: now for i in its})
-        path.write_text(json.dumps(mailed, ensure_ascii=False, indent=1), encoding="utf-8")
-        log(f"✉ Reset done email sent to {RESET_DONE_TO}: " + ", ".join(i["device"] or "(no number)" for i in its))
+        if first:
+            mailed.update({i["id"]: now for i in its})
+            path.write_text(json.dumps(mailed, ensure_ascii=False, indent=1), encoding="utf-8")
+        if pics:
+            shots_mailed.update({i["id"]: i["_shot"]["at"] for i in its if i["id"] in pics})
+            shots_path.write_text(json.dumps(shots_mailed, ensure_ascii=False, indent=1), encoding="utf-8")
+        log(f"✉ Reset done email sent to {RESET_DONE_TO}: " + ", ".join(i["device"] or "(no number)" for i in its) + (f", {len(pics)} Nayax pictures" if pics else ""))
     if mailed != remote:
         viewer_rpc("lz_flag_set", {"p_key": "resets:mailed", "p_value": mailed})
+    if shots_mailed != shots_remote:
+        viewer_rpc("lz_flag_set", {"p_key": "resets:shotsmailed", "p_value": shots_mailed})
 
 
 def handle_resets(plan_rows):
