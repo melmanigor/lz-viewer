@@ -423,7 +423,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.70 · 27/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.73 · 28/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -1126,7 +1126,16 @@ $("adOk").onclick = async () => {
 };
 /* Sunday stock check (איגור, 7/12/2026): a safe of this week whose serial is not in SAFES stock
    (e.g. still recorded as out to an earlier customer) must be entered again in SAFES. New or refurbished does not matter. */
-let stockPopupDone = false, stockSig = "";
+let stockPopupDone = false, stockShown = [], stockBarShown = [];
+/* "הבנתי" (איגור, 28/12/2026) silences the popup and the yellow bar for exactly those serials until the week ends.
+   A serial that turns up missing later still warns. The add button on the card stays. */
+function stockAcked(){
+  const w = weekOf(todayYmd()); let v = store.get("stockSeen", null);
+  if (typeof v === "string"){ const [l, d] = v.split("|"); v = d ? { week: weekOf(d), serials: l.split(";") } : null; }   // saved before v1.72: "serial;serial|day"
+  return v && v.week === w && Array.isArray(v.serials) ? v.serials : [];
+}
+const stockAck = serials => { store.set("stockSeen", { week: weekOf(todayYmd()), serials: [...new Set([...stockAcked(), ...serials])] }); stockBanner(); };
+const stockNew = () => { const seen = new Set(stockAcked()); return stockMissing().filter(it => !seen.has(normSerial(it.e.serial))); };
 function stockMissing(){
   if (!safes.ready || archiveWeek) return [];
   const t = todayYmd(), w = weekOf(t);
@@ -1138,25 +1147,25 @@ const stockLi = it => { const src = it.p || it.e, safe = (it.p && it.p.device) |
 const STOCK_HOWTO = "הסריאל לא נמצא במלאי של SAFES (או שהוא עדיין רשום כיצא ללקוח קודם). לחץ \"הוסף למלאי SAFES\" ליד הכספת כדי לקלוט אותה למלאי.";
 function stockBanner(){
   const el = $("stockwarn"); if (!el) return;
-  const hits = state.week === weekOf(todayYmd()) ? stockMissing() : [];
+  const hits = state.week === weekOf(todayYmd()) ? stockNew() : [];
   el.hidden = !hits.length; if (!hits.length) return;
-  el.innerHTML = `<b>📦 ${hits.length === 1 ? "כספת אחת השבוע לא במלאי SAFES" : hits.length + " כספות השבוע לא במלאי SAFES"}</b><div>${STOCK_HOWTO}</div><ul>${hits.map(stockLi).join("")}</ul>`;
+  el.innerHTML = `<b>📦 ${hits.length === 1 ? "כספת אחת השבוע לא במלאי SAFES" : hits.length + " כספות השבוע לא במלאי SAFES"}</b><div>${STOCK_HOWTO}</div><ul>${hits.map(stockLi).join("")}</ul><div style="margin-top:8px"><button type="button" class="btn" id="swOk">הבנתי</button></div>`;
+  stockBarShown = hits.map(it => normSerial(it.e.serial));
+  $("swOk").onclick = () => stockAck(stockBarShown);
 }
 function stockPopup(){   // Sunday only, once per app opening, after login
   if (stockPopupDone || document.body.classList.contains("out") || archiveWeek || !safes.ready) return;
   stockPopupDone = true;
   if (new Date().getDay() !== 0) return;
-  const hits = stockMissing(); if (!hits.length) return;
-  const sig = hits.map(it => normSerial(it.e.serial)).sort().join(";") + "|" + todayYmd();
-  if (store.get("stockSeen", "") === sig) return;
-  stockSig = sig;
+  const hits = stockNew(); if (!hits.length) return;
+  stockShown = hits.map(it => normSerial(it.e.serial));
   $("skT").textContent = hits.length === 1 ? "כספת אחת השבוע לא במלאי SAFES" : `${hits.length} כספות השבוע לא במלאי SAFES`;
   $("skP").textContent = STOCK_HOWTO;
   $("skL").innerHTML = hits.map(stockLi).join("");
   if (!$("eilatModal").hidden) return void (stockPopupDone = false);   // show after the Eilat popup is closed
   $("stockModal").hidden = false; $("skOk").focus();
 }
-$("skOk").onclick = () => { $("stockModal").hidden = true; if (stockSig) store.set("stockSeen", stockSig); };
+$("skOk").onclick = () => { $("stockModal").hidden = true; stockAck(stockShown); };
 $("stockModal").addEventListener("click", e => { if (e.target.id === "stockModal") $("stockModal").hidden = true; });
 document.addEventListener("keydown", e => { if (e.key === "Escape"){ $("stockModal").hidden = true; $("addModal").hidden = true; $("knockModal").hidden = true; } });
 document.addEventListener("click", e => { const a = e.target.closest(".sfadd"); if (a) return safesAddOpen(a); const d = e.target.closest(".sfdone"); if (d) return safesDispatch(d); const u = e.target.closest(".sfundo"); if (u) safesUndo(u); });
