@@ -649,37 +649,65 @@ def reply_top_text(body):
     t = re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", body or "")
     t = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li|h\d)>", "\n", t)
     t = html.unescape(re.sub(r"<[^>]+>", " ", t))
+    t = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", t)   # סימני כיווניות נסתרים
     t = re.split(r"\n\s*(?:From|מאת|-----Original Message)\s*:?", t, maxsplit=1)[0]
     return re.sub(r"[ \t\u00a0]+", " ", t)
 
 
-SERIAL_RE = re.compile(r"\b[A-Z]{2,}[A-Z0-9-]*\d{5,}[A-Z0-9-]*\b|(?<=סריאל)[^\d\n]{0,15}(\d{4,6})\b")
+# סריאל בטקסט חופשי: עם אותיות (CDSILS26091706), מספר אחרי "סריאל", או מספר אחרי מילת שינוי ("שונתה18550", "שונה מ 19408 ל 18550")
+SERIAL_RE = re.compile(
+    r"(?<![A-Z0-9-])(?:[A-Z]{2,}|D\d)[A-Z0-9-]*\d{5,}[A-Z0-9-]*(?![A-Z0-9])"
+    r"|סריאל[^\d\n]{0,15}(?<![A-Z])(\d{4,6})(?!\d)"
+    r"|(?:שונ(?:ה|תה|ו)|הוחל(?:ף|פה)|עודכ(?:ן|נה)|תוק(?:ן|נה))(?![^\d\n]*מס\S*\s+(?:ה)?(?:כספת|מכשיר))"
+    r"[^\d\n]{0,25}(?<![A-Z])(?:\d{5,6}\s*ל\s*-?\s*)?(\d{5,6})(?![\d/]|\s*שטר)")
 
 
-def apply_text_updates(rows, htmls, n_override=1):
-    """אלי כותב לפעמים בגוף התשובה בלי טבלה חדשה, למשל "שונה סריאלי ל כלבו גומי אלעד ל CDSILS26091706".
-    סריאל כזה גובר על הטבלה. המייל החדש ביותר קובע."""
+def text_names_row(text, r):
+    """הטקסט של אלי מדבר על השורה הזו: מספר הכספת כתוב בו, או כל המילים של שם האתר."""
+    dn = dev_no(r.get("device"))
+    if len(dn) >= 4 and dn in re.findall(r"\d{4,}", text):
+        return True
+    site = _words(r["site"]) - FORM_FILLER
+    return len(site) >= 2 and site <= _words(text)
+
+
+def apply_text_updates(rows, htmls, n_override=1, safe_numbers=()):
+    """אלי כותב לפעמים בגוף התשובה בלי טבלה חדשה, למשל "שונה סריאלי ל כלבו גומי אלעד ל CDSILS26091706",
+    או שם האתר בשורה אחת ו"שונתה18550" בשורה אחרת. סריאל כזה גובר על הטבלה. המייל החדש ביותר קובע.
+    safe_numbers: מספרי הכספות שבאקסל, כדי שמספר כספת לא ייכנס בטעות בתור סריאל."""
     done = set()
+    key = lambda r: (r["date"], r.get("device"), r["site"], id(r))
     for n, body in enumerate(htmls):   # מהחדש לישן. טקסט ממייל ישן יותר רק משלים סריאל חסר, לא דורס
         text = reply_top_text(body)
         prev = 0
         for m in SERIAL_RE.finditer(text):
-            serial = m.group(1) or m.group(0)
-            seg = text[prev:m.start()] + " " + text[m.end():m.end() + 40]
-            prev = m.end()
-            hits = [r for r in rows if form_matches(seg, r)]
-            sites = {re.sub(r"\s+", " ", r["site"]).strip() for r in hits}
-            if not hits or len(sites) > 1:
+            serial = m.group(1) or m.group(2) or m.group(0)
+            if serial in safe_numbers:
                 continue
-            if len(hits) > 1:   # כמה מכשירים באותו אתר: רק אם מספר המכשיר כתוב, או שהסריאל כבר שייך לאחד מהם
-                hits = [r for r in hits if re.sub(r"\D", "", r.get("device") or "") in re.findall(r"\d{4,}", seg)] or \
-                       [r for r in hits if not (r.get("serial") or "").strip()][:1]
+            line_start = max(prev, text.rfind("\n", 0, m.start()) + 1)
+            line_end = text.find("\n", m.end())
+            line = text[line_start:line_end if line_end >= 0 else len(text)]
+            before, after = text[prev:m.end()], text[m.end():m.end() + 40]
+            prev = m.end()
+            # שם האתר נמצא באותה שורה, אחרת לפני הסריאל, אחרת מיד אחריו
+            seg, hits = next(((t, h) for t in (line, before, after)
+                              if (h := [r for r in rows if text_names_row(t, r)])), ("", []))
+            if len({clean(r["site"]) for r in hits}) != 1:
+                if n < n_override and m.group(2):
+                    log(f"! Eli wrote about a changed serial {serial}, but the site is not clear. Not updated")
+                continue
+            hits = [r for r in hits if key(r) not in done]   # מייל חדש יותר כבר קבע את השורה הזו
+            if len(hits) > 1:   # כמה מכשירים באותו אתר: רק אם ברור על איזה מהם מדובר
+                nums = re.findall(r"\d{4,}", seg)
+                hits = [r for r in hits if clean(r.get("serial")) == serial] or \
+                       [r for r in hits if dev_no(r.get("device")) in nums] or \
+                       [r for r in hits if clean(r.get("serial")) and clean(r["serial"]) in seg] or \
+                       [r for r in hits if not clean(r.get("serial"))]
             for r in hits[:1]:
-                k = (r["date"], r.get("device"), r["site"])
-                if k in done or (n >= n_override and (r.get("serial") or "").strip()):
+                if n >= n_override and clean(r.get("serial")):
                     continue
-                done.add(k)
-                if (r.get("serial") or "").strip() != serial:
+                done.add(key(r))
+                if clean(r.get("serial")) != serial:
                     log(f"  Serial updated from Eli's text: {r['site']} -> {serial} (was {r.get('serial') or '—'})")
                     r["serial"] = serial
 
@@ -1846,7 +1874,8 @@ def main():
             add_other_days(email_rows, brinks["received"], brinks.get("older_tables") or [])
             fill_serials(email_rows, brinks.get("older_html") or [])
             newer = brinks.get("newer_html") or []
-            apply_text_updates(email_rows, newer + [brinks["html"]] + (brinks.get("older_html") or []), len(newer) + 1)
+            apply_text_updates(email_rows, newer + [brinks["html"]] + (brinks.get("older_html") or []), len(newer) + 1,
+                               {dev_no(p["device"]) for p in parse_plan(plan_rows)} - {""})
         elif brinks["images"]:
             email_rows = rows_from_images(brinks["images"])
             if email_rows:
