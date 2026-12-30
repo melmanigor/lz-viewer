@@ -1044,8 +1044,8 @@ def reply_text_only(body):
     return cut.strip()
 
 
-def fetch_replies(seen_ids):
-    """תשובות חדשות מברינקס למייל הפערים."""
+def fetch_replies(used_ids, seen_ids=()):
+    """תשובות מברינקס למייל הפערים שעוד לא נלקח מהן מספר. "seen": כבר נבדקה בריצה קודמת ולא נמצא בה כלום."""
     ns = outlook_app().GetNamespace("MAPI")
     since = dt.datetime.now() - dt.timedelta(days=DAYS_BACK)
     out = []
@@ -1061,11 +1061,12 @@ def fetch_replies(seen_ids):
             sender = f"{getattr(item, 'SenderName', '')} {getattr(item, 'SenderEmailAddress', '')}".lower()
             if not any(k.lower() in sender for k in BRINKS_SENDER_KEYWORDS):
                 continue
-            if item.EntryID in seen_ids:
+            if item.EntryID in used_ids:
                 continue
             rt = item.ReceivedTime
+            body = item.Body or ""
             out.append({"id": item.EntryID, "from": item.SenderName, "received": f"{rt.day:02d}/{rt.month:02d} {rt.hour:02d}:{rt.minute:02d}",
-                        "text": reply_text_only(item.Body)})
+                        "text": reply_text_only(body), "full": body, "seen": item.EntryID in seen_ids})
     return out
 
 
@@ -1122,7 +1123,7 @@ def seen_reply_ids():
 # The server finds the numbers, matches them to the gaps "no safe number in Excel or in Eli's table",
 # and fills them in AUTOMATICALLY (איגור, 17/12: "זה תשובה לפערים"). They are also published as replies:pending,
 # where IGOR sees what was taken and can swap two numbers of the same site or undo.
-SAFE_NO_RE = re.compile(r"(?<![\w/.:-])(\d{11}|\d{5})(?![\w/.:-])")   # מספרי כספת: 5 או 11 ספרות
+SAFE_NO_RE = re.compile(r"(?<![A-Za-z\d])(?<!\d[/.:-])(\d{11}|\d{5})(?![A-Za-z\d])(?![/.:-]\d)")   # מספרי כספת: 5 או 11 ספרות. לא חלק מטלפון או תאריך
 REPLIES_KEY = "replies:pending"
 REPLY_PREFIX = re.compile(r"^\s*(?:(?:RE|השב|תשובה)\s*:\s*)+", re.I)
 
@@ -1138,20 +1139,39 @@ def viewer_rpc(name, params):
     return json.loads(t) if t else None
 
 
+def used_reply_ids():
+    """תשובות שכבר נלקחו מהן מספרים, וגם "undo:<מספר>" למספר שביטלת באפליקציה. לא נקלטים שוב."""
+    try:
+        return set(json.loads((OUTPUT_DIR / ".replies_used.json").read_text(encoding="utf-8")))
+    except Exception:
+        return set()
+
+
+def add_used_replies(ids):
+    (OUTPUT_DIR / ".replies_used.json").write_text(json.dumps(sorted(used_reply_ids() | set(ids))), encoding="utf-8")
+
+
+def plain_line(s):
+    return clean(re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", s or ""))
+
+
 def proposals_from_reply(r, gaps, used):
-    """מספרי כספת מתשובה -> הצעות לשורות שחסר בהן מספר כספת גם באקסל וגם בטבלה של אלי.
-    שורה שכתוב בה הסריאל או שם האתר -> לאותה כספת. השאר לפי הסדר שבו הופיעו במייל הפערים, רק אם הכמות זהה."""
-    left = [g for g in gaps if g.get("nodev_both") and clean(g["email"].get("serial"))]
+    """מספרי כספת מתשובה -> זוגות (הצעה, פער) לשורות שחסר בהן מספר כספת גם באקסל וגם בטבלה של אלי.
+    שורה שכתוב בה הסריאל או שם האתר -> לאותה כספת. השאר לפי הסדר שבו הופיעו במייל הפערים, רק אם הכמות זהה.
+    הסריאל יכול להיות חסר (אלי עוד לא שלח אותו): אז המספר נשמר לפי האתר והיום."""
+    left = [g for g in gaps if g.get("nodev_both")]
     if not left:
         return []
     nums = []
     for line in (r["text"] or "").splitlines():
         for m in SAFE_NO_RE.finditer(line):
+            if re.search(r"סריאל\S*[\s:-]*$", line[:m.start()]):
+                continue
             if m.group(1) not in used and m.group(1) not in [n for n, _ in nums]:
                 nums.append((m.group(1), line))
     pairs, rest = [], []
     for n, line in nums:
-        exact = [g for g in left if clean(g["email"]["serial"]) in line]
+        exact = [g for g in left if clean(g["email"].get("serial")) and clean(g["email"]["serial"]) in line]
         by_site = [g for g in left if site_sim(g["plan"]["site"], line) >= 0.6]
         g = exact[0] if exact else by_site[0] if by_site and len({clean(x["plan"]["site"]) for x in by_site}) == 1 else None
         if g:
@@ -1159,30 +1179,62 @@ def proposals_from_reply(r, gaps, used):
             pairs.append((n, g))
         else:
             rest.append(n)
+    # בלי שם אתר ליד המספר: רק פערים שמופיעים במייל שעליו ענו (הציטוט). בלי ציטוט, רק בתשובה חדשה.
+    quote = plain_line((r.get("full") or "")[len(r["text"] or ""):])
+    quoted = [g for g in left if plain_line(g["plan"]["site"]) in quote]
+    left = quoted if quoted or r.get("seen") else left
     if rest and len(rest) == len(left):
         pairs += list(zip(rest, left))
     out = []
     for n, g in pairs:
         p, e = g["plan"], g["email"]
-        out.append({"id": hashlib.sha1(f"{r['id']}|{e['serial']}|{n}".encode()).hexdigest()[:12], "serial": clean(e["serial"]),
-                    "site": p["site"], "date": p["date"], "task": p["task"], "value": n,
-                    "from": r["from"], "received": r["received"], "status": "auto"})
+        serial = clean(e.get("serial"))
+        o = {"id": hashlib.sha1(f"{r['id']}|{serial or e['site']}|{n}".encode()).hexdigest()[:12], "serial": serial or "—",
+             "site": p["site"], "date": p["date"], "task": p["task"], "value": n,
+             "from": r["from"], "received": r["received"], "status": "auto"}
+        if not serial:   # אין סריאל לזהות לפיו: האתר והיום כפי שהם בטבלה של אלי
+            o.update({"row_site": clean(e["site"]), "row_date": e["date"]})
+        out.append((o, g))
     return out
 
 
+def same_reply_row(o, i):
+    """אותה כספת: לפי הסריאל, ואם לא היה סריאל כשהתשובה הגיעה, לפי האתר והמספר."""
+    if o.get("field") not in ("device_by_serial", "device_by_site"):
+        return False
+    if i.get("row_site"):
+        return o["field"] == "device_by_site" and o.get("id") == i["id"]
+    return o["field"] == "device_by_serial" and o.get("serial") == i["serial"]
+
+
+def reply_override(i, at):
+    o = {"field": "device_by_site" if i.get("row_site") else "device_by_serial", "serial": i["serial"], "value": i["value"],
+         "site": i.get("site"), "date": i.get("date"), "reply_from": i.get("from"), "approved_at": at}
+    if i.get("row_site"):
+        o.update({"id": i["id"], "row_site": i["row_site"], "row_date": i["row_date"]})
+    return o
+
+
 def apply_reply_devices(email_rows):
-    """מספרי כספת שאישרת מתשובה של ברינקס: נכנסים לשורה של אותו סריאל, רק אם אין שם מספר כספת."""
+    """מספרי כספת מתשובה של ברינקס: נכנסים לשורה של אותו סריאל (או אותו אתר, אם לא היה סריאל), רק אם אין שם מספר כספת."""
     n = 0
     for o in load_overrides():
-        if o.get("field") != "device_by_serial":
+        if o.get("field") == "device_by_serial":
+            hits = [e for e in email_rows if clean(e.get("serial")) == o.get("serial") and not dev_no(e.get("device"))]
+        elif o.get("field") == "device_by_site":
+            near = lambda e: abs((dt.date.fromisoformat(e["date"]) - dt.date.fromisoformat(o["row_date"])).days)
+            rows = [e for e in email_rows if clean(e.get("site")) == o["row_site"] and near(e) <= 21]
+            if any(dev_no(e.get("device")) == o["value"] for e in rows):
+                continue   # כבר שם
+            hits = sorted((e for e in rows if not dev_no(e.get("device"))), key=near)[:1]
+        else:
             continue
-        for e in email_rows:
-            if clean(e.get("serial")) == o.get("serial") and not dev_no(e.get("device")):
-                e["device"] = o["value"]
-                e["device_from_reply"] = True   # כך האפליקציה יודעת שמותר לה להחליף/לבטל אותו
-                n += 1
+        for e in hits:
+            e["device"] = o["value"]
+            e["device_from_reply"] = True   # כך האפליקציה יודעת שמותר לה להחליף/לבטל אותו
+            n += 1
     if n:
-        log(f"  Filled {n} safe numbers from approved Brinks replies")
+        log(f"  Filled {n} safe numbers from Brinks replies")
 
 
 def consume_reply_decisions(email_rows):
@@ -1201,22 +1253,22 @@ def consume_reply_decisions(email_rows):
     keep = []
     for i in items:
         if i.get("status") == "auto" and (i.get("date") or "9") >= old:   # נקלט אוטומטית. אם החלפת באפליקציה, המספר מתעדכן
-            cur_o = next((o for o in approved if o.get("field") == "device_by_serial" and o.get("serial") == i["serial"]), None)
+            cur_o = next((o for o in approved if same_reply_row(o, i)), None)
             if cur_o and cur_o.get("value") != i["value"]:
                 log(f"  ⇄ Changed in the app: {i.get('site')} serial {i['serial']} -> safe {i['value']}")
                 cur_o["value"] = i["value"]
                 done = True
             keep.append(i)
         elif i.get("status") == "undo":
-            approved = [o for o in approved if not (o.get("field") == "device_by_serial" and o.get("serial") == i["serial"])]
+            approved = [o for o in approved if not same_reply_row(o, i)]
             log(f"  ↶ Undone in the app: {i.get('site')} serial {i['serial']} (safe {i['value']} removed)")
+            add_used_replies([f"undo:{i['value']}"])
             done = True
         elif i.get("status") in ("seen", "auto"):
             done = True
         elif i.get("status") == "ok":
-            approved = [o for o in approved if not (o.get("field") == "device_by_serial" and o.get("serial") == i["serial"])]
-            approved.append({"field": "device_by_serial", "serial": i["serial"], "value": i["value"], "site": i.get("site"),
-                             "date": i.get("date"), "reply_from": i.get("from"), "approved_at": i.get("at") or f"{dt.datetime.now():%d/%m/%Y %H:%M}"})
+            approved = [o for o in approved if not same_reply_row(o, i)]
+            approved.append(reply_override(i, i.get("at") or f"{dt.datetime.now():%d/%m/%Y %H:%M}"))
             log(f"  ✓ Approved in the app: {i.get('site')} serial {i['serial']} -> safe {i['value']}")
             done = True
         elif i.get("status") == "no":
@@ -1235,29 +1287,39 @@ def consume_reply_decisions(email_rows):
 
 
 def handle_replies(plan_rows, email_rows, auto):
-    """תשובות חדשות למייל הפערים (מאריאל, לאוניד או כל כתובת של ברינקס)."""
-    replies = fetch_replies(seen_reply_ids())
+    """תשובות למייל הפערים (מאריאל, לאוניד או כל כתובת של ברינקס). תשובה שלא נלקח ממנה מספר נבדקת שוב
+    בכל ריצה כל עוד חסר מספר כספת, כדי שלא תאבד רק כי בפעם הראשונה לא הובנה."""
+    used_ids = used_reply_ids()
+    gaps = find_gaps(plan_rows, email_rows)
+    open_gaps = [g for g in gaps if g.get("nodev_both")]
+    replies = [r for r in fetch_replies(used_ids, seen_reply_ids()) if open_gaps or not r["seen"]]
     if not replies:
         return
-    log(f"✉ Found {len(replies)} new Brinks replies to the gaps email")
-    gaps = find_gaps(plan_rows, email_rows)
+    log(f"✉ Checking {len(replies)} Brinks replies to the gaps email ({sum(not r['seen'] for r in replies)} new)")
     plan = parse_plan(plan_rows)
     used = {dev_no(x.get("device")) for x in plan + email_rows if dev_no(x.get("device"))}
+    used |= {clean(e.get("serial")) for e in email_rows} | {u[5:] for u in used_ids if u.startswith("undo:")}
     try:
         pend = (viewer_rpc("lz_flag_get", {"p_key": REPLIES_KEY}) or {}).get("items") or []
     except Exception:
         pend = None
     taken = {i["serial"] for i in pend or [] if i.get("status") in ("pending", "auto")}
-    new, other, seen = [], [], []
+    new, other, seen, consumed = [], [], [], []
     for r in replies:
-        log(f"\n✉ Reply from {r['from']} ({r['received']}):\n{r['text'][:600]}\n")
-        props = [p for p in proposals_from_reply(r, gaps, used) if p["serial"] not in taken]
-        for p in props:
+        if not r["seen"]:
+            log(f"\n✉ Reply from {r['from']} ({r['received']}):\n{r['text'][:600]}\n")
+        pairs = [(p, g) for p, g in proposals_from_reply(r, open_gaps, used) if p.get("row_site") or p["serial"] not in taken]
+        props = [p for p, _ in pairs]
+        for p, g in pairs:
+            open_gaps = [x for x in open_gaps if x is not g]   # תשובה נוספת לא תמלא את אותה שורה שוב
             taken.add(p["serial"])
             used.add(p["value"])
             log(f"  → {p['site']} ({p['date'][8:]}/{p['date'][5:7]}), serial {p['serial']}: safe {p['value']} (filled in)")
         if props:
             new += props
+            consumed.append(r["id"])
+        elif r["seen"]:
+            continue
         else:
             other.append(r)
             continue
@@ -1265,10 +1327,10 @@ def handle_replies(plan_rows, email_rows, auto):
     if new:
         approved = load_overrides()
         for p in new:
-            approved = [o for o in approved if not (o.get("field") == "device_by_serial" and o.get("serial") == p["serial"])]
-            approved.append({"field": "device_by_serial", "serial": p["serial"], "value": p["value"], "site": p["site"], "date": p["date"],
-                             "reply_from": p["from"], "approved_at": f"auto {dt.datetime.now():%d/%m/%Y %H:%M}"})
+            approved = [o for o in approved if not same_reply_row(o, p)]
+            approved.append(reply_override(p, f"auto {dt.datetime.now():%d/%m/%Y %H:%M}"))
         save_overrides(approved)
+        add_used_replies(consumed)
         try:
             if pend is None:
                 raise RuntimeError("could not read replies:pending")
