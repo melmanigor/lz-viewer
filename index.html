@@ -418,7 +418,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.72 · 28/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.74 · 30/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -1299,9 +1299,16 @@ async function repLoad(){
   repItems = (st && st.items) || [];
   repRender(); repApply();
 }
+function repRows(i){   // the schedule row a reply item belongs to: by serial, or by site when Eli had not sent a serial yet (row_site)
+  if (!i.row_site) return state.email.filter(e => clean(e.serial) === clean(i.serial));
+  const near = e => Math.abs(toUTC(e.date) - toUTC(i.row_date)) / 864e5;
+  const rows = state.email.filter(e => clean(e.site) === i.row_site && near(e) <= 21).sort((a, b) => near(a) - near(b));
+  const has = rows.filter(e => clean(e.device) === clean(i.value));
+  return has.length || i.status === "undo" ? has : rows.filter(e => !devNo(e.device)).slice(0, 1);
+}
 function repApply(){   // what you changed here shows at once, before the server's next run
   let n = 0;
-  for (const i of repItems) for (const e of state.email) if (clean(e.serial) === clean(i.serial)){
+  for (const i of repItems) for (const e of repRows(i)){
     const want = (i.status === "auto" || i.status === "ok" || i.status === "seen") ? clean(i.value) : i.status === "undo" ? "" : null;
     if (want === null || !(e.device_from_reply || !devNo(e.device)) || e.device === want) continue;
     e.device = want; e.device_from_reply = !!want; n++;
@@ -1313,7 +1320,7 @@ function repRender(){
   if (!isOwner || !shown.length){ el.hidden = true; return; }
   const from = [...new Set(shown.map(i => `${i.from} (${i.received})`))].join(", ");
   el.innerHTML = `✉️ <b>נקלט מהתשובה של ${esc(from)} למייל הפערים:</b><ul>` + shown.map(i => {
-    return `<li><span class="t">${esc(i.site)} · ${esc(i.task || "")} · ${DAYS[toUTC(i.date).getUTCDay()]} ${dm(i.date)} · סריאל <b class="mono">${esc(i.serial)}</b> ← כספת <b class="mono">${esc(i.value)}</b></span>
+    return `<li><span class="t">${esc(i.site)} · ${esc(i.task || "")} · ${DAYS[toUTC(i.date).getUTCDay()]} ${dm(i.date)} · ${i.row_site ? "" : `סריאל <b class="mono">${esc(i.serial)}</b> ← `}כספת <b class="mono">${esc(i.value)}</b></span>
       <button type="button" data-id="${esc(i.id)}" data-a="undo">בטל</button></li>`;
   }).join("") + `</ul><div style="margin-top:8px"><button type="button" class="ok" data-a="seen">הבנתי</button></div>`;
   el.hidden = false;
