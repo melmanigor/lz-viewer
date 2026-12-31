@@ -456,7 +456,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
   <h2 id="mnT">סריאל ידני</h2><p id="mnP"></p>
   <div class="addform"><label>מספר סריאל<input id="mnS" type="text" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30"></label>
   <p class="knocknote" id="mnW" role="status" hidden></p></div>
-  <div class="manbtns"><button class="btn primary" id="mnMail" type="button">✉ שמור ושלח לאריאל</button><button class="btn" id="mnOk" type="button">שמור בלי מייל</button>
+  <div class="manbtns"><button class="btn primary" id="mnMail" type="button">✉ שמור ושלח לאריאל ולאלי</button><button class="btn" id="mnOk" type="button">שמור בלי מייל</button>
   <button class="btn" id="mnDel" type="button">מחק סריאל ידני</button><button class="btn" id="mnNo" type="button">ביטול</button></div>
   <p class="note" id="mnNote">המייל נשלח מהתיבה שלך בהרצה הבאה של השרת (כל חצי שעה, 07:00 עד 19:00), עם שם הלקוח, מספר הכספת והסריאל.</p></div></div>
 <div class="modal-bg" id="knockModal" hidden><div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="knT" aria-describedby="knP">
@@ -637,9 +637,9 @@ function buildRaw(){
 }
 const itemTask = it => (it.p || it.e).task;
 
-/* ---------- serials typed by hand (v1.76, איגור 31/12/2026): "הוסף סריאל" on every card, optionally with an email to Ariel.
+/* ---------- serials typed by hand (v1.76, איגור 31/12/2026): "הוסף סריאל" on every card, optionally with an email to Ariel and Eli.
    Flag serials:manual {items:[{id, date, site, device, task, serial, at, by, mail}]}, shared by both users. mail = time IGOR asked to email it.
-   The server sends the email on its next run and writes serials:mailed {id: {serial, at}}.
+   The server sends the email on its next run and writes serials:mailed {id: {serial, at, eli}}.
    A typed serial wins over Eli's until it is removed; when Eli has a different one, the card says so. Eli's own rows are never changed.
    Keep the matching below the same as match_manual in sync_schedule.py. ---------- */
 let manual = [], manMailed = {}, manCur = null;
@@ -671,8 +671,8 @@ function manTags(it){
   const m = it.man; if (!m) return [];
   const t = ["✍ הסריאל הוזן ידנית"], sent = manSent(m);
   if (it.eliSerial && serialKey(it.eliSerial) !== serialKey(m.serial)) t.push(`בטבלה של אלי סריאל אחר: ${esc(it.eliSerial)}`);
-  if (sent) t.push(`✉ נשלח מייל לאריאל ${dm(ymd(new Date(sent.at)))}`);
-  else if (m.mail) t.push("✉ המייל לאריאל ייצא בהרצה הבאה של השרת");
+  if (sent) t.push(`✉ נשלח מייל ${sent.eli ? "לאריאל ולאלי" : "לאריאל בלבד, כתובת המייל של אלי לא נמצאה"} · ${dm(ymd(new Date(sent.at)))}`);
+  else if (m.mail) t.push("✉ המייל לאריאל ולאלי ייצא בהרצה הבאה של השרת");
   return t;
 }
 async function manLoad(){
@@ -713,7 +713,7 @@ async function manSave(mode){   // "save", "mail" or "del"
     }
     await rpc("lz_flag_set", { p_token: getToken(), p_key: "serials:manual", p_value: { items } });
     manual = items; manCur = null; $("manModal").hidden = true; render();
-    toast(mode === "del" ? "הסריאל הידני נמחק" : mode === "mail" ? "נשמר. המייל לאריאל ייצא בהרצה הבאה של השרת" : "הסריאל נשמר");
+    toast(mode === "del" ? "הסריאל הידני נמחק" : mode === "mail" ? "נשמר. המייל לאריאל ולאלי ייצא בהרצה הבאה של השרת" : "הסריאל נשמר");
   }catch{ manBusy(false); toast("לא הצלחתי לשמור. נסה שוב"); }
 }
 document.addEventListener("click", e => { const b = e.target.closest("[data-man]"); if (b) manOpen(b); });
