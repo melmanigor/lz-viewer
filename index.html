@@ -48,6 +48,9 @@
 .addform .knocknote{margin:0;font-weight:600}
 .addform .knockq[hidden],.addform .knocknote[hidden]{display:none}
 .addbtns{display:flex;gap:8px}
+.addform input[type=text]{font:inherit;font-size:1.2rem;font-weight:700;text-align:center;padding:10px;border-radius:10px;border:1px solid #cbd5e1;width:100%;box-sizing:border-box}
+.manbtns{display:grid;gap:8px}
+.manbtns [hidden]{display:none}
 .sfundo{font:inherit;font-size:.75rem;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;opacity:.7;padding:0}
 .card.done{opacity:.8}
 .pill.donepill{background:#059669;color:#fff}
@@ -418,7 +421,7 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.74 · 30/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.76 · 31/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
@@ -449,6 +452,13 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
   <p class="knocknote" id="adKnockNote" role="status" hidden>בלי מנעול נקישות אי אפשר להוציא את הכספת ללקוח. היא תיכנס למלאי ותסומן ב-SAFES כמחכה למנעול.</p>
   <label class="chk"><input type="checkbox" id="adOut"> הכספת כבר הותקנה אצל הלקוח (לרשום ב-SAFES כיצאה)</label></div>
   <div class="addbtns"><button class="btn primary" id="adOk" type="button">הוסף למלאי</button><button class="btn" id="adNo" type="button">ביטול</button></div></div></div>
+<div class="modal-bg" id="manModal" hidden><div class="modal" role="dialog" aria-modal="true" aria-labelledby="mnT">
+  <h2 id="mnT">סריאל ידני</h2><p id="mnP"></p>
+  <div class="addform"><label>מספר סריאל<input id="mnS" type="text" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="30"></label>
+  <p class="knocknote" id="mnW" role="status" hidden></p></div>
+  <div class="manbtns"><button class="btn primary" id="mnMail" type="button">✉ שמור ושלח לאריאל</button><button class="btn" id="mnOk" type="button">שמור בלי מייל</button>
+  <button class="btn" id="mnDel" type="button">מחק סריאל ידני</button><button class="btn" id="mnNo" type="button">ביטול</button></div>
+  <p class="note" id="mnNote">המייל נשלח מהתיבה שלך בהרצה הבאה של השרת (כל חצי שעה, 07:00 עד 19:00), עם שם הלקוח, מספר הכספת והסריאל.</p></div></div>
 <div class="modal-bg" id="knockModal" hidden><div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="knT" aria-describedby="knP">
   <div class="modal-ic" aria-hidden="true">⚠️</div><h2 id="knT">אין מנעול נקישות בכספת</h2><p id="knP"></p>
   <button class="btn primary" id="knOk" type="button">הבנתי</button></div></div>
@@ -598,7 +608,8 @@ function compare(p, e){
   if (!devNo(e.device) && !devNo(p.device)) d.push("חסר מספר כספת: אין מספר כספת לא באקסל ולא בטבלה של אלי");   // v1.57: פער, לא תואם
   return d;
 }
-function buildItems(){
+const buildItems = () => manApply(buildRaw());
+function buildRaw(){
   const plan = state.plan, used = new Set(), items = [];
   for (const e of state.email){
     const dn = devNo(e.device); let pi = -1;
@@ -626,6 +637,92 @@ function buildItems(){
 }
 const itemTask = it => (it.p || it.e).task;
 
+/* ---------- serials typed by hand (v1.76, איגור 31/12/2026): "הוסף סריאל" on every card, optionally with an email to Ariel.
+   Flag serials:manual {items:[{id, date, site, device, task, serial, at, by, mail}]}, shared by both users. mail = time IGOR asked to email it.
+   The server sends the email on its next run and writes serials:mailed {id: {serial, at}}.
+   A typed serial wins over Eli's until it is removed; when Eli has a different one, the card says so. Eli's own rows are never changed.
+   Keep the matching below the same as match_manual in sync_schedule.py. ---------- */
+let manual = [], manMailed = {}, manCur = null;
+const manOrd = it => it.p ? it.p.order : 1e6 + it.order;
+const manSame = (items, x) => items.filter(it => it.date === x.date && itemTask(it) === x.task && clean((it.p || it.e).site) === clean(x.site)).sort((a, b) => manOrd(a) - manOrd(b));
+function manMatch(m, items, taken){
+  const days = it => Math.abs(toUTC(it.date) - toUTC(m.date)) / 864e5, dev = it => devNo((it.p && it.p.device) || (it.e && it.e.device));
+  const free = items.filter(it => !taken.has(it) && itemTask(it) === m.task).sort((a, b) => days(a) - days(b)), md = devNo(m.device);
+  const byDev = md && free.find(it => dev(it) === md && days(it) <= 21);
+  if (byDev) return byDev;
+  const site = free.filter(it => clean((it.p || it.e).site) === clean(m.site) && days(it) <= 7);
+  const open = site.filter(it => !md || !dev(it));   // the safe number arrived after the serial was typed, or is gone
+  const nth = manSame(items, m)[m.n || 0];   // several safes at one site on one day, without numbers: the same place in the Excel
+  if (open.length) return open.includes(nth) ? nth : open[0];
+  return site.length === 1 && days(site[0]) === 0 ? site[0] : null;   // the safe number was corrected in the Excel
+}
+function manApply(items){
+  const taken = new Set();
+  for (const m of [...manual].sort((a, b) => (devNo(b.device) ? 1 : 0) - (devNo(a.device) ? 1 : 0))){
+    const it = manMatch(m, items, taken); if (!it) continue;
+    taken.add(it); it.man = m; it.eliSerial = clean(it.e && it.e.serial);
+    it.e = it.e ? { ...it.e, serial: m.serial } : { date: it.p.date, site: it.p.site, supplier: it.p.supplier, device: it.p.device, model: it.p.model, task: it.p.task, serial: m.serial, order: 0 };
+    if (it.status === "pending"){ it.status = "ok"; it.diffs = []; }
+  }
+  return items;
+}
+const manSent = m => { const x = manMailed[m.id]; return x && x.serial === m.serial ? x : null; };
+function manTags(it){
+  const m = it.man; if (!m) return [];
+  const t = ["✍ הסריאל הוזן ידנית"], sent = manSent(m);
+  if (it.eliSerial && serialKey(it.eliSerial) !== serialKey(m.serial)) t.push(`בטבלה של אלי סריאל אחר: ${esc(it.eliSerial)}`);
+  if (sent) t.push(`✉ נשלח מייל לאריאל ${dm(ymd(new Date(sent.at)))}`);
+  else if (m.mail) t.push("✉ המייל לאריאל ייצא בהרצה הבאה של השרת");
+  return t;
+}
+async function manLoad(){
+  try{
+    const [l, m] = await Promise.all(["serials:manual", "serials:mailed"].map(k => rpc("lz_flag_get", { p_token: getToken(), p_key: k })));
+    manual = (l && l.items) || []; manMailed = m || {};
+  }catch{ return; }
+  render();
+}
+function manOpen(b){
+  const it = lastVisible[+b.dataset.man]; if (!it) return;
+  const src = it.p || it.e, m = it.man;
+  manCur = { id: m ? m.id : "", date: it.date, site: src.site, device: (it.p && it.p.device) || (it.e && it.e.device) || "", task: src.task };
+  manCur.n = Math.max(0, manSame(buildItems(), manCur).findIndex(x => manOrd(x) === manOrd(it)));
+  $("mnP").innerHTML = `<b>${esc(src.site)}</b><br>${esc(src.task)} · יום ${DAYS[toUTC(it.date).getUTCDay()]} ${dm(it.date)} · כספת <b class="mono">${esc(manCur.device || "—")}</b>`;
+  $("mnS").value = (it.e && it.e.serial) || "";
+  $("mnMail").hidden = $("mnNote").hidden = !isOwner; $("mnDel").hidden = !m;
+  manBusy(false); manWarn(); $("manModal").hidden = false; $("mnS").focus(); $("mnS").select();
+}
+const manBusy = on => ["mnMail", "mnOk", "mnDel"].forEach(i => { $(i).disabled = on; });
+function manWarn(){   // the same serial on another card is most likely a typing mistake. It does not block.
+  const k = serialKey($("mnS").value), hit = manCur && normSerial($("mnS").value) && buildItems().find(it => it.e && normSerial(it.e.serial) && serialKey(it.e.serial) === k
+    && !(it.date === manCur.date && (it.p || it.e).site === manCur.site && devNo((it.p && it.p.device) || it.e.device) === devNo(manCur.device)));
+  $("mnW").hidden = !hit; if (hit) $("mnW").textContent = `שים לב: הסריאל הזה כבר מופיע אצל ${(hit.p || hit.e).site}, ${dm(hit.date)}.`;
+}
+async function manSave(mode){   // "save", "mail" or "del"
+  if (!manCur) return;
+  const cur = manCur, serial = clean($("mnS").value).toUpperCase();
+  if (mode !== "del" && (!/\d{3}/.test(serial) || !/^[0-9A-Z\-\/. ]{3,30}$/.test(serial))){ $("mnS").focus(); return toast("כתוב מספר סריאל (ספרות, ואם צריך גם אותיות באנגלית)"); }
+  manBusy(true);
+  try{
+    const items = ((await rpc("lz_flag_get", { p_token: getToken(), p_key: "serials:manual" })) || {}).items || [];   // re-read: the other user may have added one too
+    const at = new Date().toISOString(), i = items.findIndex(x => x.id === cur.id);
+    if (mode === "del"){ if (i >= 0) items.splice(i, 1); }
+    else{
+      const m = { ...cur, id: cur.id || at.replace(/\D/g, "") + Math.random().toString(36).slice(2, 6), serial, at, ...(mode === "mail" ? { mail: at } : {}) };
+      if (i >= 0) items[i] = m; else items.push(m);
+    }
+    await rpc("lz_flag_set", { p_token: getToken(), p_key: "serials:manual", p_value: { items } });
+    manual = items; manCur = null; $("manModal").hidden = true; render();
+    toast(mode === "del" ? "הסריאל הידני נמחק" : mode === "mail" ? "נשמר. המייל לאריאל ייצא בהרצה הבאה של השרת" : "הסריאל נשמר");
+  }catch{ manBusy(false); toast("לא הצלחתי לשמור. נסה שוב"); }
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-man]"); if (b) manOpen(b); });
+$("mnS").oninput = manWarn;
+$("mnMail").onclick = () => manSave("mail"); $("mnOk").onclick = () => manSave("save"); $("mnDel").onclick = () => manSave("del");
+$("mnNo").onclick = () => { $("manModal").hidden = true; manCur = null; };
+$("manModal").addEventListener("click", e => { if (e.target.id === "manModal") $("mnNo").onclick(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("manModal").hidden) $("mnNo").onclick(); });
+
 /* ---------- render ---------- */
 const STATUS = { ok: ["תואם","s-ok"], warn: ["פער","s-warn"], missing: ["חסר במייל, נוסף מהאקסל","s-missing"], extra: ["לא בתכנית","s-extra"], pending: ["ממתין לסריאל","s-pending"] };
 
@@ -647,6 +744,7 @@ function card(it){
   const tags = [];
   if (p && e && !devNo(e.device) && devNo(p.device)) tags.push("מספר כספת הושלם מהאקסל");
   if (p && p.override) tags.push("עודכן לפי תשובת ברינקס (אישרת)");
+  tags.push(...manTags(it));
   const coins = hasCoins(p, e), coinUnit = coinOnly(p, e);
   const baseModel = String((p && p.model) || (e && e.model) || "").replace(/\+?\s*מטבעות/g, "").trim();
   const serial = e ? e.serial : "";
@@ -660,6 +758,7 @@ function card(it){
   const safe = (p && p.device) || (e && e.device) || "—";
   const showDiffs = it.diffs.length && it.status !== "pending" && (it.status !== "missing" || it.e) && it.status !== "extra";
   const fr = formRow(src), sf = safesRow(it, src, safe);
+  const mb = archiveWeek ? "" : `<button type="button" class="formopen" data-man="${lastVisible.indexOf(it)}">${serial ? "✎ ערוך סריאל" : "＋ הוסף סריאל"}</button>`;
   return `<article class="card ${cls}${sf.done ? " done" : ""}" data-k="${esc(itemKey(it.date, safe, src.site))}">
     <header class="chead">
       <span class="tasktag ${src.task === "החלפה" ? "t-swap" : "t-new"}">${src.task === "החלפה" ? "⇄" : "＋"} ${esc(src.task)}</span>
@@ -674,7 +773,7 @@ function card(it){
     ${(p && p.ins) || (e && e.ins) ? `<div class="note-box ins"><span class="ic" aria-hidden="true">🛡️</span><span><b>ביטוח ברינקס</b></span></div>` : ""}${noteHtml(p, src.task)}
     ${tags.length ? `<div class="tags">${tags.map(t => `<span class="tag">${t}</span>`).join("")}</div>` : ""}
     ${showDiffs ? `<ul class="diffs">${it.diffs.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
-    ${fr || more || sf.html ? `<footer class="cfoot">${sf.html}${fr}${more}</footer>` : ""}
+    ${fr || more || sf.html || mb ? `<footer class="cfoot">${mb}${sf.html}${fr}${more}</footer>` : ""}
   </article>`;
 }
 
@@ -1187,7 +1286,7 @@ async function load(){
     for (const k in mailFlags) delete mailFlags[k];
     for (const k in formFlags) delete formFlags[k];
     state.week = null; boot(); state.sample = false;
-    repApply(); rstLoad(); loadWeeks(); eilatPopup(); safesStart(); fillFromArchive();
+    repApply(); manLoad(); rstLoad(); loadWeeks(); eilatPopup(); safesStart(); fillFromArchive();
   }catch(e){ msg.textContent = "אין חיבור כרגע. נסה לרענן בעוד רגע."; }
 }
 // ask the browser not to evict the saved login when the phone is low on space
