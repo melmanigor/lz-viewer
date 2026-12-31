@@ -62,7 +62,12 @@
 .rst-bar button,.rstdone{font:inherit;font-weight:700;border:0;border-radius:999px;background:#0f766e;color:#fff;padding:7px 16px;cursor:pointer}
 .rstdone.undo{background:transparent;color:inherit;border:1px solid currentColor}
 .rstdone:disabled{opacity:.6}
-#rstModal{grid-template-columns:minmax(0,1fr)}
+#rstModal,#nxModal{grid-template-columns:minmax(0,1fr)}
+.modal.nx{justify-self:center;box-sizing:border-box;max-height:92vh;overflow-y:auto}
+.modal.nx .btn{margin-top:8px}
+.nxpic{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:8px 0}
+.nxpic img{display:block;width:100%;max-height:45vh;object-fit:contain;background:var(--bg)}
+.nxmsg{min-height:1.2em;margin:4px 0;font-weight:600}
 .modal.rst-pic{max-width:1100px;box-sizing:border-box}
 .rst-pic .scroll{overflow-x:auto;direction:ltr;margin:0 0 14px;border:1px solid var(--line);border-radius:8px}
 .rst-pic img{display:block;min-width:900px;width:100%}
@@ -421,12 +426,22 @@ body.out #login{border:0;border-radius:20px;padding:28px 24px;box-shadow:0 20px 
     <div class="arc-weeks" id="arcWeeks"></div>
   </section>
   <p class="note">התאמה לפי מספר כספת/מכשיר. כשבמייל חסר מספר, או שהמספר שונה, ההתאמה נעשית לפי שם האתר. מספר כספת שחסר במייל מושלם מהאקסל. מסומנים רק פערים ביום ובמספר כספת שונה. במקרה של פער, הלוז מוצג לפי האקסל (יום, מספר כספת, אתר ודגם), והסריאל נלקח מהמייל.</p>
-  <footer class="ver" id="ver">גרסה 1.76 · 31/12/2026</footer>
+  <footer class="ver" id="ver">גרסה 1.77 · 31/12/2026</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal-bg" id="statModal" hidden><div class="modal stat-modal" role="dialog" aria-modal="true" aria-labelledby="smT">
   <h2 id="smT"></h2><div id="smL" class="sm-list"></div>
   <button class="btn primary" id="smOk" type="button">סגור</button></div></div>
+<div class="modal-bg" id="nxModal" hidden><div class="modal nx" role="dialog" aria-modal="true" aria-labelledby="nxT" aria-describedby="nxP nxH">
+  <h2 id="nxT">צילום מ-Nayax לאריאל</h2><p id="nxP"></p>
+  <p class="note" id="nxH">צלם מסך ב-Nayax שרואים בו את מספר המכונה, ובחר אותו כאן. במחשב אפשר גם להדביק עם Ctrl+V.</p>
+  <div class="nxpic" hidden><img id="nxI" alt="הצילום שנבחר"></div>
+  <p class="nxmsg" id="nxMsg" role="status"></p>
+  <input type="file" id="nxF" accept="image/*" hidden>
+  <button class="btn primary" id="nxOk" type="button" hidden>צרף למייל</button>
+  <button class="btn" id="nxPick" type="button">בחר תמונה</button>
+  <button class="btn" id="nxDel" type="button" hidden>הסר את הצילום</button>
+  <button class="btn" id="nxNo" type="button">סגור</button></div></div>
 <div class="modal-bg" id="rstModal" hidden><div class="modal rst-pic" role="dialog" aria-modal="true" aria-labelledby="rpT">
   <h2 id="rpT">התמונה מהמייל של אריאל</h2><div class="scroll"><img id="rpI" alt="צילום מהמייל עם פרטי הכספת"></div>
   <button class="btn primary" id="rpOk" type="button">סגור</button></div></div>
@@ -780,11 +795,11 @@ function card(it){
 /* ---------- reset requests (v1.66): Ariel's "איפוס לכספות" emails, one task per safe on the day the email was sent.
    The server publishes resets:list {items:[{id,date,at,from,device,site,img}]}. "בוצע" is kept in resets:done {id: time}, shared by both users.
    They are not part of the plan: no serial, no gaps, not in the counters or the archive. ---------- */
-let resets = [], resetsDone = {}, resetsReq = {}, resetsMailed = {};   // v1.69: resets:mailreq = send Ariel "done" (written here), resets:mailed = sent (written by the server)
+let resets = [], resetsDone = {}, resetsReq = {}, resetsMailed = {}, resetsShots = {}, resetsShotsMailed = {};   // v1.69: resets:mailreq = send Ariel "done" (written here), resets:mailed = sent (written by the server)
 async function rstLoad(){
   try{
-    const [l, d, q, m] = await Promise.all(["resets:list", "resets:done", "resets:mailreq", "resets:mailed"].map(k => rpc("lz_flag_get", { p_token: getToken(), p_key: k })));
-    resets = (l && l.items) || []; resetsDone = d || {}; resetsReq = q || {}; resetsMailed = m || {};
+    const [l, d, q, m, s, sm] = await Promise.all(["resets:list", "resets:done", "resets:mailreq", "resets:mailed", "resets:shots", "resets:shotsmailed"].map(k => rpc("lz_flag_get", { p_token: getToken(), p_key: k })));
+    resets = (l && l.items) || []; resetsDone = d || {}; resetsReq = q || {}; resetsMailed = m || {}; resetsShots = s || {}; resetsShotsMailed = sm || {};
   }catch{ return; }
   render();
 }
@@ -799,7 +814,8 @@ function rstDay(r){
 }
 const resetsOf = d => resets.filter(r => rstDay(r) === d);
 function resetCard(r){
-  const done = resetsDone[r.id], day = rstDay(r);
+  const done = resetsDone[r.id], day = rstDay(r), shot = resetsShots[r.id], shotSent = shot && resetsShotsMailed[r.id] === shot.at;
+  const shotTag = !shot ? "" : shotSent ? "📎 צילום Nayax נשלח לאריאל" : done && resetsReq[r.id] ? "📎 צילום Nayax ייצא בהרצה הבאה של השרת" : "📎 צילום Nayax מצורף, ייצא עם המייל";
   return `<article class="card reset${done ? " done" : ""}" data-k="${esc(itemKey(day, r.device, r.site || r.id))}">
     <header class="chead"><span class="tasktag t-reset">↻ איפוס</span>${done ? `<span class="pill donepill">✔ בוצע</span>` : `<span class="pill">לביצוע</span>`}</header>
     <div class="site">${esc(r.site || "בקשת איפוס")}</div>
@@ -807,7 +823,8 @@ function resetCard(r){
     <div class="chips"><span class="meta">ביקש: ${esc(r.from)} · ${dm(r.date)} בשעה ${esc(r.at)}</span></div>
     ${day !== r.date && !done ? `<div class="tags"><span class="tag">לא בוצע, עבר מיום ${DAYS[toUTC(r.date).getUTCDay()]} ${dm(r.date)}</span></div>` : ""}
     ${done && resetsMailed[r.id] ? `<div class="tags"><span class="tag">✉ נשלח מייל לאריאל ${dm(ymd(new Date(resetsMailed[r.id])))}</span></div>` : done && resetsReq[r.id] ? `<div class="tags"><span class="tag">✉ המייל לאריאל ייצא בהרצה הבאה של השרת</span></div>` : ""}
-    <footer class="cfoot"><button type="button" class="rstdone${done ? " undo" : ""}" data-rst="${esc(r.id)}">${done ? "בטל סימון" : "✔ בוצע"}</button>${done && isOwner && !resetsReq[r.id] && !resetsMailed[r.id] ? `<button type="button" class="formopen" data-rmail="${esc(r.id)}">✉ מייל לאריאל</button>` : ""}${r.img && r.date >= addDays(todayYmd(), -20) ? `<button type="button" class="formopen" data-rimg="${esc(r.img)}">🖼 תמונה מהמייל</button>` : ""}</footer>
+    ${shotTag ? `<div class="tags"><span class="tag">${shotTag}</span></div>` : ""}
+    <footer class="cfoot"><button type="button" class="rstdone${done ? " undo" : ""}" data-rst="${esc(r.id)}">${done ? "בטל סימון" : "✔ בוצע"}</button>${done && isOwner && !resetsReq[r.id] && !resetsMailed[r.id] ? `<button type="button" class="formopen" data-rmail="${esc(r.id)}">✉ מייל לאריאל</button>` : ""}${isOwner ? `<button type="button" class="formopen" data-shot="${esc(r.id)}">📎 ${shot ? "צילום Nayax" : "צרף צילום Nayax"}</button>` : ""}${r.img && r.date >= addDays(todayYmd(), -20) ? `<button type="button" class="formopen" data-rimg="${esc(r.img)}">🖼 תמונה מהמייל</button>` : ""}</footer>
   </article>`;
 }
 function rstBar(){   // the app opens on the next work day, so open resets are also shown on top
@@ -859,6 +876,68 @@ async function rstMail(id, msg){
   catch{ render(); toast("המייל לאריאל לא נרשם. לחץ על \"מייל לאריאל\" בכרטיס"); }
 }
 document.addEventListener("click", e => { const b = e.target.closest("[data-rmail]"); if (b){ b.disabled = true; rstMail(b.dataset.rmail, "המייל לאריאל ייצא בהרצה הבאה של השרת"); } });
+/* v1.70: a Nayax screenshot that goes to Ariel with the "done" email. resets:shots {id: {key, at}}, the picture itself in lz_forms (kept 3 weeks).
+   Attached after the email went out: the server sends one more email with the picture, and writes its "at" to resets:shotsmailed. */
+let shotId = "", shotData = "";
+const shotMsg = t => { $("nxMsg").textContent = t || ""; };
+function shotShow(src, isNew){
+  $("nxI").src = src || ""; $("nxI").parentElement.hidden = !src;
+  $("nxOk").hidden = !isNew; $("nxPick").textContent = src ? "תמונה אחרת" : "בחר תמונה";
+}
+async function shotOpen(id){
+  const r = resets.find(x => x.id === id), s = resetsShots[id]; if (!r) return;
+  shotId = id; shotData = ""; shotShow("", false); $("nxF").value = "";
+  $("nxP").textContent = [r.device && "כספת " + r.device, r.site].filter(Boolean).join(", ");
+  $("nxOk").textContent = resetsMailed[id] ? "שלח לאריאל" : "צרף למייל";
+  shotMsg(resetsMailed[id] && !s ? "המייל על האיפוס כבר נשלח. הצילום ייצא לאריאל במייל נוסף." : "");
+  $("nxDel").hidden = !s || resetsShotsMailed[id] === s.at;
+  $("nxModal").hidden = false; $("nxPick").focus();
+  if (!s) return;
+  shotMsg("טוען את הצילום…");
+  let f = null;
+  try{ f = await rpc("lz_form_get", { p_token: getToken(), p_key: s.key }); }catch{}
+  if (shotId !== id || shotData || $("nxModal").hidden) return;
+  if (f && f.pdf){ shotShow("data:image/jpeg;base64," + f.pdf, false); shotMsg(""); } else shotMsg("הצילום כבר לא שמור באתר.");
+}
+async function shotFile(file){   // screenshot from the phone, or pasted on the computer: made smaller and saved as JPEG
+  if (!file || !/^image\//.test(file.type)){ shotMsg("זה לא קובץ תמונה."); return; }
+  try{
+    const bmp = await createImageBitmap(file), k = Math.min(1, 2200 / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+    shotData = c.toDataURL("image/jpeg", .88); shotShow(shotData, true); shotMsg("");
+  }catch{ shotMsg("לא הצלחתי לקרוא את התמונה. נסה צילום מסך רגיל."); }
+}
+async function shotSave(add){
+  const id = shotId, btns = ["nxOk", "nxDel", "nxPick"].map($); btns.forEach(b => b.disabled = true);
+  try{
+    let at = "";
+    if (add){
+      at = new Date().toISOString();
+      await rpc("lz_form_put", { p_token: getToken(), p_key: "shot:" + id, p_week: todayYmd(), p_name: "nayax.jpg", p_pdf_b64: shotData.split(",")[1] });
+    }
+    const cur = await rpc("lz_flag_get", { p_token: getToken(), p_key: "resets:shots" }) || {};
+    const keep = new Set(resets.map(r => r.id)); for (const k in cur) if (!keep.has(k)) delete cur[k];
+    if (add) cur[id] = { key: "shot:" + id, at }; else delete cur[id];
+    await rpc("lz_flag_set", { p_token: getToken(), p_key: "resets:shots", p_value: cur });
+    resetsShots = cur; $("nxModal").hidden = true; render();
+    toast(!add ? "הצילום הוסר" : resetsReq[id] && resetsDone[id] ? "הצילום ייצא לאריאל בהרצה הבאה של השרת" : "הצילום צורף. הוא ייצא עם המייל אחרי \"בוצע\"");
+  }catch{ shotMsg("לא הצלחתי לשמור. נסה שוב."); }
+  btns.forEach(b => b.disabled = false);
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-shot]"); if (b) shotOpen(b.dataset.shot); });
+document.addEventListener("paste", e => {
+  if ($("nxModal").hidden) return;
+  const f = [...(e.clipboardData?.files || [])].find(x => /^image\//.test(x.type));
+  if (f){ e.preventDefault(); shotFile(f); } else shotMsg("אין תמונה בלוח. צלם מסך ונסה שוב.");
+});
+$("nxPick").onclick = () => $("nxF").click();
+$("nxF").onchange = () => { if ($("nxF").files[0]) shotFile($("nxF").files[0]); };
+$("nxOk").onclick = () => shotSave(true);
+$("nxDel").onclick = () => shotSave(false);
+$("nxNo").onclick = () => { $("nxModal").hidden = true; };
+$("nxModal").addEventListener("click", e => { if (e.target.id === "nxModal") $("nxModal").hidden = true; });
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("nxModal").hidden = true; });
 $("rpOk").onclick = () => { $("rstModal").hidden = true; };
 $("rstModal").addEventListener("click", e => { if (e.target.id === "rstModal") $("rstModal").hidden = true; });
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("rstModal").hidden = true; });
