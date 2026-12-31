@@ -34,7 +34,7 @@ PLAN_ATTACHMENT_KEYWORDS = ["תכנית התקנות", "תוכנית התקנו�
 PLAN_SENDER_KEYWORDS = ["zakuta", "זקוטה", "ariel", "אריאל"]   # אקסל מאריאל בשם אחר (למשל תוכנית ליום אחד) נבדק לפי התוכן
 RESET_SENDER_KEYWORDS = PLAN_SENDER_KEYWORDS      # מי שולח בקשות "איפוס לכספות" (אריאל)
 BRINKS_SUBJECT_KEYWORDS = ["סריאלים", "סיראלים", "סריאל", "סיראל"]   # מילה בנושא המייל של הסריאלים (גם בכתיב אחר)
-BRINKS_SKIP_SUBJECT = ["פערים"]                  # נושאים שמדלגים עליהם (תשובות למייל הפערים)
+BRINKS_SKIP_SUBJECT = ["פערים", "עדכון כספת ללקוח"]   # נושאים שמדלגים עליהם (תשובות למייל הפערים ולמייל הסריאלים שהוזנו ידנית)
 BRINKS_SENDER_KEYWORDS = ["brinks", "ברינקס", "zarfati", "zakuta", "צרפתי"]   # מילה בכתובת או בשם השולח (ריק = כל שולח)
 OUTPUT_DIR = Path.home() / "Documents" / "לוז התקנות"
 # קריאת טבלה מתמונה דורשת מפתח API של Claude במשתנה הסביבה ANTHROPIC_API_KEY.
@@ -1583,6 +1583,87 @@ def send_reset_mails():
         viewer_rpc("lz_flag_set", {"p_key": "resets:mailed", "p_value": mailed})
 
 
+# ================================================================ Serials typed by hand in the app (v1.76)
+# איגור מוסיף סריאל בכרטיס (serials:manual), ואם לחץ "שמור ושלח לאריאל ולאלי" נרשם גם mail. הטבלה של אלי לא משתנה.
+MANUAL_KEY = "serials:manual"
+MANUAL_TO = "Ariel.Zakuta@brinksinc.com; Eli.Zarfati@brinksinc.com"   # איגור, 31/12: גם לאלי
+MANUAL_SUBJECT = "עדכון כספת ללקוח"   # בלי המילה "סריאל", ומופיע ב-BRINKS_SKIP_SUBJECT: שתשובה של אריאל לא תיקרא כטבלת סריאלים
+
+
+def load_manual():
+    """הסריאלים שהוזנו באפליקציה. בלי חיבור: מה שנקרא בפעם הקודמת."""
+    path = OUTPUT_DIR / "manual_serials.json"
+    try:
+        items = (viewer_rpc("lz_flag_get", {"p_key": MANUAL_KEY}) or {}).get("items") or []
+        path.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+        return items
+    except Exception as ex:
+        log(f"  (Reading the serials typed in the app failed: {ex})")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+def match_manual(items, manual):
+    """סריאל ידני -> המשימה שלו (items עם date, site, device, task, serial), והוא גובר על הסריאל של אלי. אותם כללים כמו manMatch באתר."""
+    taken = set()
+    same = lambda m: sorted((x for x in items if x["date"] == m["date"] and x["task"] == m["task"] and clean(x["site"]) == clean(m["site"])), key=lambda x: x.get("_o", 0))
+    for m in sorted(manual, key=lambda m: not dev_no(m.get("device"))):
+        days = lambda x: abs((dt.date.fromisoformat(x["date"]) - dt.date.fromisoformat(m["date"])).days)
+        md = dev_no(m.get("device"))
+        free = sorted((x for x in items if id(x) not in taken and x["task"] == m["task"]), key=days)
+        hit = next((x for x in free if md and dev_no(x["device"]) == md and days(x) <= 21), None)
+        if not hit:
+            site = [x for x in free if clean(x["site"]) == clean(m["site"]) and days(x) <= 7]
+            free_no = [x for x in site if not md or not dev_no(x["device"])]
+            nth = same(m)[m.get("n") or 0:][:1]   # כמה כספות באותו אתר ויום בלי מספרים: אותו מקום באקסל
+            hit = next((x for x in free_no if nth and x is nth[0]), free_no[0] if free_no else None)
+            if not hit and len(site) == 1 and days(site[0]) == 0:
+                hit = site[0]
+        if hit:
+            taken.add(id(hit))
+            hit["serial"] = m["serial"]
+    for x in items:
+        x.pop("_o", None)
+    return items
+
+
+def send_manual_serials(manual):
+    """סריאלים שלחצת עליהם "שמור ושלח" -> מייל אחד לאריאל ולאלי עם הלקוח, הכספת והסריאל.
+    כל סריאל נשלח פעם אחת: נרשם גם במחשב (mailed_serials.json) וגם באתר (serials:mailed)."""
+    asked = [m for m in manual if m.get("mail")]
+    if not asked:
+        return
+    path = OUTPUT_DIR / "mailed_serials.json"
+    remote = viewer_rpc("lz_flag_get", {"p_key": "serials:mailed"}) or {}
+    try:
+        local = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        local = {}
+    mailed = {**remote, **local}
+    todo = sorted((m for m in asked if (mailed.get(m["id"]) or {}).get("serial") != m["serial"]), key=lambda m: m["date"])
+    if todo:
+        rows = [[("לקוח", m["site"]), ("מספר כספת", m.get("device") or "—"), ("סריאל", m["serial"]),
+                 ("משימה", f"{m['task']}, יום {day_label(m['date'])}")] for m in todo]
+        head = "להלן הסריאל של הכספת ללקוח:" if len(todo) == 1 else "להלן הסריאלים של הכספות ללקוחות:"
+        mail = outlook_app().CreateItem(0)
+        mail.To = MANUAL_TO
+        hello = "אריאל ואלי היי,"
+        mail.Subject = f"{MANUAL_SUBJECT}: " + (clean(todo[0]["site"]) if len(todo) == 1 else f"{len(todo)} כספות")
+        mail.HTMLBody = ("<div dir='rtl' style='font-family:Arial,sans-serif;font-size:11pt'><p>" + hello + "</p><p>" + head + "</p>" +
+                         "".join("<p>" + "<br>".join(f"{k}: <b>{html.escape(v)}</b>" for k, v in r) + "</p>" for r in rows) + "<p>תודה,<br>איגור</p></div>")
+        if os.name != "nt":   # ב-Outlook קביעת Body מוחקת את ה-HTML
+            mail.Body = hello + "\n\n" + head + "\n\n" + "\n\n".join("\n".join(f"{k}: {v}" for k, v in r) for r in rows) + "\n\nתודה,\nאיגור"
+        mail.Send()
+        now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+        mailed.update({m["id"]: {"serial": m["serial"], "at": now} for m in todo})
+        path.write_text(json.dumps(mailed, ensure_ascii=False, indent=1), encoding="utf-8")
+        log(f"✉ Serials email sent to {mail.To}: " + ", ".join(f"{m['site']} {m['serial']}" for m in todo))
+    if mailed != remote:
+        viewer_rpc("lz_flag_set", {"p_key": "serials:mailed", "p_value": mailed})
+
+
 def handle_resets(plan_rows):
     """מיילים חדשים מאריאל עם בקשת איפוס -> משימות באתר. מה שכבר באתר לא נקרא שוב."""
     if not RESET_MAILS:
@@ -1690,7 +1771,7 @@ def self_update():
 VIEWER_CONFIG = HERE / "viewer_config.json"   # כתובת Supabase, מפתח ציבורי וקוד אדמין. לא לשתף.
 
 
-def publish_to_viewer(plan_rows, email_rows, source):
+def publish_to_viewer(plan_rows, email_rows, source, manual=()):
     """מעלה את הלוז לקישור של הטכנאי. רק הקוד של האדמין (אצלך) יכול לעדכן."""
     try:
         cfg = json.loads(VIEWER_CONFIG.read_text(encoding="utf-8"))
@@ -1709,7 +1790,7 @@ def publish_to_viewer(plan_rows, email_rows, source):
         log("✓ Schedule published to the site")
     except Exception as ex:
         log(f"! Publishing to the site failed: {ex}")
-    archive_weeks(cfg, plan_rows, email_rows, source)
+    archive_weeks(cfg, plan_rows, email_rows, source, manual)
 
 
 EILAT_STREET = re.compile(r"(אח[\"״']?י|רח['׳]?|רחוב|שד['׳]?|שדרות|דרך|כיכר|סמטת)\s*אילת|אילת\s*\d")
@@ -1780,7 +1861,7 @@ def sync_sent_flag(gaps, since):
             log(f"  (Marking as sent on the site failed: {ex})")
 
 
-def archive_weeks(cfg, plan_rows, email_rows, source):
+def archive_weeks(cfg, plan_rows, email_rows, source, manual=()):
     """שומר כל שבוע שיש לו מייל סריאלים בארכיון, לחיפוש לפי אתר, מספר כספת או סריאל."""
     import urllib.request
     plan, pairs = match_pairs(plan_rows, email_rows)
@@ -1790,10 +1871,11 @@ def archive_weeks(cfg, plan_rows, email_rows, source):
         p = plan[pi] if pi >= 0 else {}
         items.append({"date": p.get("date") or e["date"], "site": p.get("site") or clean(e.get("site")),
                       "device": p.get("device") or clean(e.get("device")), "model": p.get("model") or clean(e.get("model")),
-                      "task": p.get("task") or norm_task(e.get("task")), "serial": clean(e.get("serial"))})
+                      "task": p.get("task") or norm_task(e.get("task")), "serial": clean(e.get("serial")), "_o": pi if pi >= 0 else 10**6 + len(items)})
     for i, p in enumerate(plan):
         if i not in matched:
-            items.append({"date": p["date"], "site": p["site"], "device": p["device"], "model": p["model"], "task": p["task"], "serial": ""})
+            items.append({"date": p["date"], "site": p["site"], "device": p["device"], "model": p["model"], "task": p["task"], "serial": "", "_o": i})
+    match_manual(items, manual)
     weeks = sorted({week_of(e["date"]) for e in email_rows if e.get("date")})
     header, done = plan_rows[0], 0
     for w in weeks:
@@ -1977,12 +2059,19 @@ def main():
             send_reset_mails()
         except Exception as ex:
             log(f"! Sending the reset done email failed, will try again next run: {ex}")
+    manual = []
+    if not local and VIEWER_CONFIG.exists():
+        manual = load_manual()
+        try:
+            send_manual_serials(manual)
+        except Exception as ex:
+            log(f"! Sending the serials email failed, will try again next run: {ex}")
 
     # אותה תכנית, אותו מייל ואותם שינויים מאושרים כמו בריצה הקודמת? לא בונים מחדש ולא שואלים שוב.
     import hashlib
     overrides = load_overrides()
     fp = hashlib.sha256((plan_path.read_bytes() if plan_path else b"") + b"".join(p.read_bytes() for p in plan_extra) + TEMPLATE.read_bytes() + Path(__file__).read_bytes() +
-                        json.dumps([email_rows, overrides], ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+                        json.dumps([email_rows, overrides, [[m["id"], m["serial"], m["date"]] for m in manual]], ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
     state_file = OUTPUT_DIR / ".last_run.json"
     try:
         last = json.loads(state_file.read_text(encoding="utf-8"))
@@ -2013,7 +2102,7 @@ def main():
     log(f"✓ Schedule saved: {out}")
     state_file.write_text(json.dumps({"fp": fp, "out": str(out), "at": f"{now:%d/%m %H:%M}"}, ensure_ascii=False), encoding="utf-8")
     if plan_path:   # גם בהעלאה ידנית, וגם בלי סריאלים (הטכנאי רואה לפחות את הלוז): מתעדכן אצל הטכנאי ונשמר בארכיון
-        publish_to_viewer(plan_rows, email_rows, {k: v for k, v in source.items() if k != "banner"})
+        publish_to_viewer(plan_rows, email_rows, {k: v for k, v in source.items() if k != "banner"}, manual)
     if not args.no_open:
         open_schedule(out)
 
@@ -2037,7 +2126,9 @@ def main():
     # יום ראשון: כספת של השבוע שהסריאל שלה לא במלאי SAFES (למשל עדיין רשומה כיצאה ללקוח קודם) צריך לקלוט מחדש ב-SAFES
     if email_rows and dt.date.today().weekday() == 6:
         today = dt.date.today().isoformat()
-        rows = [e for e in email_rows if e.get("date") and week_of(e["date"]) == week_of(today) and e["date"] >= today
+        typed = match_manual([{**e, "task": norm_task(e.get("task")), "site": clean(e.get("site")), "device": clean(e.get("device")), "_o": i}
+                              for i, e in enumerate(email_rows) if e.get("date")], manual)
+        rows = [e for e in typed if week_of(e["date"]) == week_of(today) and e["date"] >= today
                 and norm_task(e.get("task")) in GAPS_TASKS and (e.get("serial") or "").strip() and not is_coin_only(e)]
         inv = safes_inventory() if rows else None
         if inv is not None:
