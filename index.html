@@ -639,7 +639,7 @@ const itemTask = it => (it.p || it.e).task;
 
 /* ---------- serials typed by hand (v1.76, איגור 31/12/2026): "הוסף סריאל" on every card, optionally with an email to Ariel and Eli.
    Flag serials:manual {items:[{id, date, site, device, task, serial, at, by, mail}]}, shared by both users. mail = time IGOR asked to email it.
-   The server sends the email on its next run and writes serials:mailed {id: {serial, at, eli}}.
+   The server sends the email on its next run and writes serials:mailed {id: {serial, at}}.
    A typed serial wins over Eli's until it is removed; when Eli has a different one, the card says so. Eli's own rows are never changed.
    Keep the matching below the same as match_manual in sync_schedule.py. ---------- */
 let manual = [], manMailed = {}, manCur = null;
@@ -671,7 +671,7 @@ function manTags(it){
   const m = it.man; if (!m) return [];
   const t = ["✍ הסריאל הוזן ידנית"], sent = manSent(m);
   if (it.eliSerial && serialKey(it.eliSerial) !== serialKey(m.serial)) t.push(`בטבלה של אלי סריאל אחר: ${esc(it.eliSerial)}`);
-  if (sent) t.push(`✉ נשלח מייל ${sent.eli ? "לאריאל ולאלי" : "לאריאל בלבד, כתובת המייל של אלי לא נמצאה"} · ${dm(ymd(new Date(sent.at)))}`);
+  if (sent) t.push(`✉ נשלח מייל לאריאל ולאלי · ${dm(ymd(new Date(sent.at)))}`);
   else if (m.mail) t.push("✉ המייל לאריאל ולאלי ייצא בהרצה הבאה של השרת");
   return t;
 }

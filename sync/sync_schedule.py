@@ -188,38 +188,6 @@ def sender_text(item):
     return " ".join(parts).lower()
 
 
-# הכתובת של אלי צרפתי נלקחת מהמיילים שלו (כשולח, או מ-"From:" במייל שאריאל העביר), ורק כתובת של ברינקס
-_ELI = r"(?:\beli[ ._]+zarfati\b|\bzarfati,?\s+eli\b|אלי\s+צרפתי|צרפתי,?\s+אלי)"
-_BRINKS_ADDR = r"([\w.+-]+@(?:brinksinc\.com|brinks\.co\.il))(?![\w.-]*\w)"
-
-
-def remember_eli(text):
-    """שומר את הכתובת של אלי אם השם שלו מופיע ממש לפניה. מחזיר אותה, או ""."""
-    m = re.search(_ELI + r"[\s\"'<\[(]{0,8}(?:mailto:)?" + _BRINKS_ADDR, text or "", re.I)
-    if m:
-        (OUTPUT_DIR / "eli_address.txt").write_text(m.group(1), encoding="utf-8")
-    return m.group(1) if m else ""
-
-
-def eli_address():
-    try:
-        return (OUTPUT_DIR / "eli_address.txt").read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        return ""
-
-
-def find_eli_address(items):
-    """מחפש פעם אחת במיילים של הסריאלים: קודם כשולח, אחר כך בציטוט."""
-    if eli_address():
-        return
-    for item in items:
-        if remember_eli(sender_text(item)):
-            return
-    for item in items[:6]:
-        if remember_eli(html.unescape(re.sub(r"<[^>]+>", " ", item.HTMLBody or ""))):
-            return
-
-
 def brinks_from_item(item, received, workdir, idx):
     images = []
     for i in range(item.Attachments.Count):
@@ -387,10 +355,6 @@ def fetch_from_outlook(workdir: Path):
     plan_path, plan_extra = pick_plan(plan_cands, workdir, body_subjects := set())
     # אלי יכול לענות עם הסריאלים ישר על המייל של אריאל, ואז הנושא הוא לא "סריאלים לכספות"
     brinks_cands += [c for c in reply_cands if base_subject(c[2].Subject) in body_subjects and rows_from_html(c[2].HTMLBody or "")]
-    try:
-        find_eli_address([c[2] for c in sorted(brinks_cands, key=lambda c: c[1], reverse=True)])
-    except Exception as ex:
-        log(f"  (Looking for Eli's address failed: {ex})")
     brinks = pick_brinks(brinks_cands, workdir)
     return plan_path, plan_extra, brinks
 
@@ -1622,6 +1586,7 @@ def send_reset_mails():
 # ================================================================ Serials typed by hand in the app (v1.76)
 # איגור מוסיף סריאל בכרטיס (serials:manual), ואם לחץ "שמור ושלח לאריאל ולאלי" נרשם גם mail. הטבלה של אלי לא משתנה.
 MANUAL_KEY = "serials:manual"
+MANUAL_TO = "Ariel.Zakuta@brinksinc.com; Eli.Zarfati@brinksinc.com"   # איגור, 31/12: גם לאלי
 MANUAL_SUBJECT = "עדכון כספת ללקוח"   # בלי המילה "סריאל", ומופיע ב-BRINKS_SKIP_SUBJECT: שתשובה של אריאל לא תיקרא כטבלת סריאלים
 
 
@@ -1683,11 +1648,8 @@ def send_manual_serials(manual):
                  ("משימה", f"{m['task']}, יום {day_label(m['date'])}")] for m in todo]
         head = "להלן הסריאל של הכספת ללקוח:" if len(todo) == 1 else "להלן הסריאלים של הכספות ללקוחות:"
         mail = outlook_app().CreateItem(0)
-        eli = eli_address()
-        if not eli:
-            log("! Eli's address was not found, the serials email goes to Ariel only")
-        mail.To = RESET_DONE_TO + (f"; {eli}" if eli else "")
-        hello = "אריאל ואלי היי," if eli else "אריאל היי,"
+        mail.To = MANUAL_TO
+        hello = "אריאל ואלי היי,"
         mail.Subject = f"{MANUAL_SUBJECT}: " + (clean(todo[0]["site"]) if len(todo) == 1 else f"{len(todo)} כספות")
         mail.HTMLBody = ("<div dir='rtl' style='font-family:Arial,sans-serif;font-size:11pt'><p>" + hello + "</p><p>" + head + "</p>" +
                          "".join("<p>" + "<br>".join(f"{k}: <b>{html.escape(v)}</b>" for k, v in r) + "</p>" for r in rows) + "<p>תודה,<br>איגור</p></div>")
@@ -1695,7 +1657,7 @@ def send_manual_serials(manual):
             mail.Body = hello + "\n\n" + head + "\n\n" + "\n\n".join("\n".join(f"{k}: {v}" for k, v in r) for r in rows) + "\n\nתודה,\nאיגור"
         mail.Send()
         now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
-        mailed.update({m["id"]: {"serial": m["serial"], "at": now, "eli": bool(eli)} for m in todo})
+        mailed.update({m["id"]: {"serial": m["serial"], "at": now} for m in todo})
         path.write_text(json.dumps(mailed, ensure_ascii=False, indent=1), encoding="utf-8")
         log(f"✉ Serials email sent to {mail.To}: " + ", ".join(f"{m['site']} {m['serial']}" for m in todo))
     if mailed != remote:
